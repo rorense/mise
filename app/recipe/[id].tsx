@@ -19,7 +19,6 @@ import { pressedStyle, ripple } from '@/components/ui/press';
 import {
   addCookLog,
   cleanupUnusedMediaFiles,
-  createRecipeAdjustment,
   enqueueCookLogAdjustmentTask,
   getRecipeById,
   getRecipeServingsOverride,
@@ -39,7 +38,7 @@ import {
   splitIngredientSections,
 } from '@/domain/scaling';
 import { normalizeServings } from '@/domain/slider';
-import { suggestRecipeAdjustmentsFromCookNote } from '@/lib/ai/cookLogAdjustments';
+import { drainOfflineAiQueue } from '@/lib/ai/offlineQueue';
 import { describeAiUnavailable, getAiCredentials } from '@/lib/aiConfig';
 import { newId } from '@/lib/id';
 import {
@@ -135,8 +134,9 @@ export default function RecipeDetailScreen() {
   } = useStepTimer();
   const [aiEnabled, setAiEnabled] = useState(false);
 
+  // Swaps the data in place: only the first load shows a spinner, so the page
+  // keeps its scroll position.
   const reload = useCallback(async () => {
-    setIsLoading(true);
     setIsMissing(false);
     const seq = ++loadSeqRef.current;
     const r = await getRecipeById(String(id));
@@ -255,85 +255,39 @@ export default function RecipeDetailScreen() {
   };
 
   const persistCookLog = async (photoUri?: string) => {
+    const cookLogId = newId();
+    const note = noteDraft.trim();
     setIsLoggingCook(true);
     try {
-      const cookLogId = newId();
-      const noteText = noteDraft.trim();
       await addCookLog({
         id: cookLogId,
         recipeId: recipe.id,
         cookedAt: new Date().toISOString(),
         photoUri,
-        notes: noteText || undefined,
+        notes: note || undefined,
         rating: ratingDraft ?? undefined,
         createdAt: new Date().toISOString(),
       });
-      let adjustmentId: string | undefined;
-      if (noteText && aiEnabled) {
-        const net = await NetInfo.fetch();
-        if (net.isConnected) {
-          const credentials = await getAiCredentials();
-          if (credentials.ok) {
-            try {
-              const suggestions = await suggestRecipeAdjustmentsFromCookNote({
-                recipe,
-                note: noteText,
-                provider: credentials.provider,
-                apiKey: credentials.apiKey,
-              });
-              const adjustment = await createRecipeAdjustment({
-                recipeId: recipe.id,
-                cookLogId,
-                suggestions,
-              });
-              adjustmentId = adjustment?.id;
-            } catch {
-              // Cook logs still save even if AI extraction fails.
-            }
-          } else {
-            await enqueueCookLogAdjustmentTask({
-              recipeId: recipe.id,
-              cookLogId,
-              note: noteText,
-            });
-          }
-        } else {
-          await enqueueCookLogAdjustmentTask({
-            recipeId: recipe.id,
-            cookLogId,
-            note: noteText,
-          });
-        }
-      }
-      setNoteDraft('');
-      setRatingDraft(null);
-      await reload();
-      if (adjustmentId) {
-        setDialog({
-          title: 'Suggested recipe updates',
-          message: 'We found note-based updates. Review and choose what to apply.',
-          actions: [
-            { label: 'Later' },
-            {
-              label: 'Ignore',
-              onPress: () => ignoreRecipeAdjustment(adjustmentId!),
-            },
-            {
-              label: 'Review',
-              variant: 'primary',
-              onPress: () => router.push(`/recipe/adjustments/${adjustmentId}`),
-            },
-          ],
-        });
-      }
     } catch {
       setDialog({
         title: 'Could not log cook',
         message: 'Please try again.',
       });
+      return;
     } finally {
       setIsLoggingCook(false);
     }
+    setNoteDraft('');
+    setRatingDraft(null);
+    // The cook is saved. Suggestions arrive in the background, and nothing that
+    // goes wrong with them may ask the user to log it again.
+    if (note && aiEnabled) {
+      void enqueueCookLogAdjustmentTask({ recipeId: recipe.id, cookLogId, note })
+        .then(drainOfflineAiQueue)
+        .then(reload)
+        .catch(() => undefined);
+    }
+    await reload();
   };
 
   const logCookFromLibrary = async () => {
@@ -1147,6 +1101,7 @@ export default function RecipeDetailScreen() {
                 {recipe.cookLogs.map((log) => {
                   const cookedOn = new Date(log.cookedAt);
                   const cookedLabel = cookedOn.toLocaleDateString();
+                  const suggested = pendingAdjustments.find((a) => a.cookLogId === log.id);
                   // The card itself is not pressable: sibling buttons stay
                   // individually reachable for TalkBack, which a pressable
                   // parent would swallow.
@@ -1265,6 +1220,18 @@ export default function RecipeDetailScreen() {
                             Use as recipe photo
                           </Text>
                         </Pressable>
+                      ) : null}
+                      {suggested ? (
+                        <Button
+                          label={
+                            suggested.suggestions.length === 1
+                              ? 'Review 1 suggested change'
+                              : `Review ${suggested.suggestions.length} suggested changes`
+                          }
+                          icon="sparkles"
+                          variant="secondary"
+                          onPress={() => router.push(`/recipe/adjustments/${suggested.id}`)}
+                        />
                       ) : null}
                     </Card>
                   );

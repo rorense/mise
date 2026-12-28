@@ -1,5 +1,6 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import { getDatabase } from '@/db/client';
+import { canApplySuggestion } from '@/domain/adjustments';
 import { newId } from '@/lib/id';
 import type {
   CookLog,
@@ -841,6 +842,11 @@ export async function saveRecipe(recipe: Omit<Recipe, 'cookLogs'>): Promise<void
 
 export async function addCookLog(entry: CookLog): Promise<void> {
   const db = await getDatabase();
+  // Insert last: an error after it would ask the user to log the same cook twice.
+  await db.runAsync(
+    'UPDATE recipes SET updated_at = ?, want_to_cook = 0 WHERE id = ?',
+    [new Date().toISOString(), entry.recipeId]
+  );
   await db.runAsync(
     `INSERT INTO cook_logs (id, recipe_id, cooked_at, photo_uri, notes, rating, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -854,10 +860,6 @@ export async function addCookLog(entry: CookLog): Promise<void> {
       entry.createdAt,
     ]
   );
-  await db.runAsync(
-    'UPDATE recipes SET updated_at = ?, want_to_cook = 0 WHERE id = ?',
-    [new Date().toISOString(), entry.recipeId]
-  );
 }
 
 export async function createRecipeAdjustment(args: {
@@ -869,6 +871,11 @@ export async function createRecipeAdjustment(args: {
   const db = await getDatabase();
   const createdAt = new Date().toISOString();
   const id = newId();
+  // Insert last: the queue retries after an error, which would add these twice.
+  await db.runAsync('UPDATE recipes SET updated_at = ? WHERE id = ?', [
+    createdAt,
+    args.recipeId,
+  ]);
   await db.runAsync(
     `INSERT INTO recipe_adjustments (id, recipe_id, cook_log_id, status, suggestions_json, created_at, applied_at)
      VALUES (?, ?, ?, 'pending', ?, ?, NULL)`,
@@ -880,10 +887,6 @@ export async function createRecipeAdjustment(args: {
       createdAt,
     ]
   );
-  await db.runAsync('UPDATE recipes SET updated_at = ? WHERE id = ?', [
-    createdAt,
-    args.recipeId,
-  ]);
   return {
     id,
     recipeId: args.recipeId,
@@ -911,7 +914,7 @@ export async function listQueuedAiActions(): Promise<QueuedAiActionRow[]> {
   const db = await getDatabase();
   return db.getAllAsync<QueuedAiActionRow>(
     `SELECT * FROM queued_ai_actions
-     ORDER BY created_at ASC`
+     ORDER BY attempts ASC, created_at ASC`
   );
 }
 
@@ -971,6 +974,7 @@ function applySuggestionToDraft(
   draft: Omit<Recipe, 'cookLogs'>,
   suggestion: RecipeAdjustmentSuggestion
 ): void {
+  if (!canApplySuggestion(draft, suggestion)) return;
   if (suggestion.type === 'ingredient_quantity') {
     draft.ingredients = draft.ingredients.map((ing) =>
       ing.id === suggestion.ingredientId
@@ -994,6 +998,9 @@ function applySuggestionToDraft(
       }
       return {
         ...ing,
+        ...(ing.amountMode === 'to_taste'
+          ? { quantity: suggestion.nextQuantity ?? 0, unit: suggestion.nextUnit ?? null }
+          : {}),
         amountMode: 'exact',
         scalable: suggestion.nextScalable,
         isSectionHeading: false,

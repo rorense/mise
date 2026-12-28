@@ -15,7 +15,7 @@ export type LlmMessage = {
  * fixed in one path and silently missed in the other.
  */
 export function cleanModelJson(raw: string): string {
-  return raw.replace(/^```json\s*/i, '').replace(/\s*```$/i, '');
+  return raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
 }
 
 export async function llmCompletion(

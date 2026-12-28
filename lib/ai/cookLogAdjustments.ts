@@ -1,3 +1,4 @@
+import { canApplySuggestion } from '@/domain/adjustments';
 import { isIngredientSectionHeading } from '@/domain/scaling';
 import { isRecord } from '@/lib/guards';
 import { cleanModelJson, llmCompletion } from '@/lib/llm';
@@ -7,7 +8,7 @@ import type { Recipe, RecipeAdjustmentSuggestion } from '@/types/recipe';
 
 const SYSTEM = `You analyze cook notes and propose minimal recipe edits.
 Output ONLY valid minified JSON in this shape:
-{"suggestions":[{"type":"ingredient_quantity","ingredientId":"...","nextQuantity":0,"confidence":0,"reason":"...","noteEvidence":"..."},{"type":"ingredient_amount_mode","ingredientId":"...","nextAmountMode":"exact","nextScalable":true,"confidence":0,"reason":"...","noteEvidence":"..."},{"type":"step_instruction","stepId":"...","nextInstruction":"...","confidence":0,"reason":"...","noteEvidence":"..."}]}
+{"suggestions":[{"type":"ingredient_quantity","ingredientId":"...","nextQuantity":0,"confidence":0,"reason":"...","noteEvidence":"..."},{"type":"ingredient_amount_mode","ingredientId":"...","nextAmountMode":"exact","nextScalable":true,"nextQuantity":0.5,"nextUnit":"tsp","confidence":0,"reason":"...","noteEvidence":"..."},{"type":"step_instruction","stepId":"...","nextInstruction":"...","confidence":0,"reason":"...","noteEvidence":"..."}]}
 
 Rules:
 - Propose at most 6 suggestions.
@@ -16,9 +17,20 @@ Rules:
 - confidence must be 0..1.
 - Keep step edits small and specific, not full rewrites.
 - Use metric conventions and realistic quantities.
+- nextAmountMode is "exact" or "to_taste". Always include nextScalable.
+- When the note gives an amount for an ingredient with amountMode=to_taste, use ingredient_amount_mode with nextAmountMode "exact", that amount in nextQuantity and its unit in nextUnit: g, kg, ml, l, cup, cups, tsp, tbsp, pinch, or null for things you count. If the note gives no amount, do not suggest "exact". Leave nextQuantity and nextUnit out of every other ingredient_amount_mode suggestion.
 - When suggesting any recipe change, also include ingredient list updates whenever the note implies ingredient amounts or amount modes should change.
 - If a suggested step change depends on ingredient amount/taste handling, include matching ingredient_quantity or ingredient_amount_mode suggestions for the same evidence.
 - Do not add/remove ingredients or steps.`;
+
+const UNITS = new Set(['g', 'kg', 'ml', 'l', 'cup', 'cups', 'tsp', 'tbsp', 'pinch']);
+
+/** An amount above zero, to two decimals. Some models send numbers as text. */
+function parseAmount(raw: unknown): number | null {
+  if (typeof raw !== 'number' && typeof raw !== 'string') return null;
+  const amount = Number(Number(raw).toFixed(2));
+  return Number.isFinite(amount) && amount > 0 ? amount : null;
+}
 
 function textContainsEvidence(note: string, evidence: string): boolean {
   const noteLower = note.toLowerCase();
@@ -51,18 +63,17 @@ function parseSuggestions(
   note: string,
   minConfidence: number
 ): RecipeAdjustmentSuggestion[] {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(cleanModelJson(raw));
-  } catch {
-    return [];
-  }
+  // Throws on an unreadable reply, so the queue tries again. An empty list is a
+  // real answer: the note suggests no changes.
+  const parsed: unknown = JSON.parse(cleanModelJson(raw));
   if (!isRecord(parsed) || !Array.isArray(parsed.suggestions)) {
-    return [];
+    throw new Error('The reply had no list of suggestions.');
   }
   const ingredientById = new Map(recipe.ingredients.map((i) => [i.id, i]));
-  const stepById = new Map(recipe.steps.map((s) => [s.id, s]));
   const out: RecipeAdjustmentSuggestion[] = [];
+  const add = (suggestion: RecipeAdjustmentSuggestion) => {
+    if (canApplySuggestion(recipe, suggestion)) out.push(suggestion);
+  };
 
   for (const row of parsed.suggestions) {
     if (!isRecord(row)) continue;
@@ -82,77 +93,41 @@ function parseSuggestions(
       continue;
     }
 
+    const base = { id: newId(), confidence, reason, noteEvidence };
+
     if (type === 'ingredient_quantity') {
-      const ingredientId =
-        typeof row.ingredientId === 'string' ? row.ingredientId : '';
-      const nextQuantity = Number(row.nextQuantity);
-      const ingredient = ingredientById.get(ingredientId);
-      if (
-        !ingredient ||
-        ingredient.amountMode === 'to_taste' ||
-        !Number.isFinite(nextQuantity) ||
-        nextQuantity < 0 ||
-        Math.abs(nextQuantity - ingredient.quantity) < Number.EPSILON
-      ) {
-        continue;
-      }
-      out.push({
-        id: newId(),
-        type: 'ingredient_quantity',
-        ingredientId,
-        nextQuantity: Number(nextQuantity.toFixed(2)),
-        confidence,
-        reason,
-        noteEvidence,
-      });
+      const nextQuantity = parseAmount(row.nextQuantity);
+      if (typeof row.ingredientId !== 'string' || nextQuantity === null) continue;
+      add({ ...base, type, ingredientId: row.ingredientId, nextQuantity });
       continue;
     }
 
     if (type === 'ingredient_amount_mode') {
-      const ingredientId =
-        typeof row.ingredientId === 'string' ? row.ingredientId : '';
-      const nextAmountMode = row.nextAmountMode === 'to_taste' ? 'to_taste' : 'exact';
-      const nextScalable = row.nextScalable === true;
-      const ingredient = ingredientById.get(ingredientId);
+      const { nextAmountMode, nextScalable, nextUnit } = row;
+      const ingredient = ingredientById.get(String(row.ingredientId));
       if (!ingredient) continue;
-      const normalizedScalable =
-        nextAmountMode === 'to_taste' ? false : nextScalable;
-      if (
-        ingredient.amountMode === nextAmountMode &&
-        ingredient.scalable === normalizedScalable
-      ) {
-        continue;
+      const change = { ...base, type, ingredientId: ingredient.id } as const;
+      if (nextAmountMode === 'to_taste') {
+        add({ ...change, nextAmountMode, nextScalable: false });
+      } else if (nextAmountMode === 'exact' && typeof nextScalable === 'boolean') {
+        if (ingredient.amountMode === 'exact') {
+          add({ ...change, nextAmountMode, nextScalable });
+          continue;
+        }
+        const nextQuantity = parseAmount(row.nextQuantity);
+        const unit = typeof nextUnit === 'string' ? nextUnit.trim().toLowerCase() : nextUnit;
+        if (nextQuantity === null) continue;
+        if (unit !== null && !(typeof unit === 'string' && UNITS.has(unit))) continue;
+        add({ ...change, nextAmountMode, nextScalable, nextQuantity, nextUnit: unit });
       }
-      out.push({
-        id: newId(),
-        type: 'ingredient_amount_mode',
-        ingredientId,
-        nextAmountMode,
-        nextScalable: normalizedScalable,
-        confidence,
-        reason,
-        noteEvidence,
-      });
       continue;
     }
 
     if (type === 'step_instruction') {
-      const stepId = typeof row.stepId === 'string' ? row.stepId : '';
       const nextInstruction =
         typeof row.nextInstruction === 'string' ? row.nextInstruction.trim() : '';
-      const step = stepById.get(stepId);
-      if (!step || !nextInstruction || nextInstruction === step.instruction.trim()) {
-        continue;
-      }
-      out.push({
-        id: newId(),
-        type: 'step_instruction',
-        stepId,
-        nextInstruction,
-        confidence,
-        reason,
-        noteEvidence,
-      });
+      if (typeof row.stepId !== 'string' || !nextInstruction) continue;
+      add({ ...base, type, stepId: row.stepId, nextInstruction });
     }
   }
 

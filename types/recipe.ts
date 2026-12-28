@@ -59,6 +59,9 @@ export type IngredientAmountModeAdjustmentSuggestion =
     ingredientId: string;
     nextAmountMode: IngredientAmountMode;
     nextScalable: boolean;
+    /** Set when a "to taste" ingredient gets an exact amount. */
+    nextQuantity?: number;
+    nextUnit?: string | null;
   };
 
 export type StepInstructionAdjustmentSuggestion = RecipeAdjustmentSuggestionBase & {

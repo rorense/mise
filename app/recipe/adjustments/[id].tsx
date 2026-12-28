@@ -6,6 +6,7 @@ import {
   getRecipeById,
   ignoreRecipeAdjustment,
 } from '@/data/recipes';
+import { canApplySuggestion } from '@/domain/adjustments';
 import { formatQuantity } from '@/domain/scaling';
 import { useTheme } from '@/theme/ThemeContext';
 import { radius, space } from '@/theme/tokens';
@@ -39,10 +40,15 @@ export default function RecipeAdjustmentsReviewScreen() {
         return;
       }
       const nextRecipe = await getRecipeById(nextAdjustment.recipeId);
+      const suggestions = nextRecipe
+        ? nextAdjustment.suggestions.filter((s) => canApplySuggestion(nextRecipe, s))
+        : [];
+      // Nothing left to review, so stop the recipe page offering it.
+      if (suggestions.length === 0) await ignoreRecipeAdjustment(nextAdjustment.id);
       if (!cancelled) {
-        setAdjustment(nextAdjustment);
+        setAdjustment(suggestions.length > 0 ? { ...nextAdjustment, suggestions } : null);
         setRecipe(nextRecipe);
-        setSelectedSuggestionIds(nextAdjustment.suggestions.map((s) => s.id));
+        setSelectedSuggestionIds(suggestions.map((s) => s.id));
         setIsLoading(false);
       }
     })();
@@ -160,8 +166,16 @@ export default function RecipeAdjustmentsReviewScreen() {
             : String(suggestion.nextQuantity);
         } else if (suggestion.type === 'ingredient_amount_mode') {
           title = ingredient?.name ?? 'Ingredient';
-          before = ingredient?.amountMode === 'to_taste' ? 'to taste' : 'exact amount';
-          after = suggestion.nextAmountMode === 'to_taste' ? 'to taste' : 'exact amount';
+          if (ingredient?.amountMode === 'to_taste') {
+            before = 'to taste';
+            after = formatQuantity(suggestion.nextQuantity ?? 0, suggestion.nextUnit ?? null);
+          } else if (suggestion.nextAmountMode === 'to_taste') {
+            before = ingredient ? formatQuantity(ingredient.quantity, ingredient.unit) : '';
+            after = 'to taste';
+          } else {
+            before = ingredient?.scalable ? 'scales with servings' : 'same for any servings';
+            after = suggestion.nextScalable ? 'scales with servings' : 'same for any servings';
+          }
         } else {
           title = `Step ${(step?.order ?? 0) + 1}`;
           before = step?.instruction ?? '';

@@ -8,77 +8,72 @@ import {
 } from '@/data/recipes';
 import { getAiCredentials } from '@/lib/aiConfig';
 import { suggestRecipeAdjustmentsFromCookNote } from '@/lib/ai/cookLogAdjustments';
+import type { AiProvider } from '@/lib/secrets';
 
-/**
- * Guards against overlapping drains. Without this, two callers (e.g. a screen
- * focus and an app foreground landing together) both read the same queue rows
- * and send the same request twice.
- */
+/** Every failed attempt may have been billed, so retries are spaced out and end. */
+const RETRY_DELAY_MS = 15 * 60 * 1000;
+const MIN_ATTEMPTS = 5;
+const MAX_ATTEMPTS = 20;
+const GIVE_UP_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** A drain can take minutes; a second one would send the same requests again. */
 let isDraining = false;
+let retryAt = 0;
 
 export async function drainOfflineAiQueue(): Promise<void> {
   if (isDraining) return;
-  const network = await NetInfo.fetch();
-  if (!network.isConnected) return;
-
   isDraining = true;
   try {
-    await processQueuedActions();
+    const network = await NetInfo.fetch();
+    if (!network.isConnected) return;
+    // Without a key or with AI off, everything waits without using up attempts.
+    const credentials = await getAiCredentials();
+    if (!credentials.ok) return;
+    await processQueuedActions(credentials);
   } finally {
     isDraining = false;
   }
 }
 
-/** Give up on an action after this many failures rather than retrying forever. */
-const MAX_QUEUE_ATTEMPTS = 5;
-
-async function processQueuedActions(): Promise<void> {
-  const actions = await listQueuedAiActions();
-  for (const action of actions) {
-    if (action.action_type !== 'cook_log_adjustment') {
-      await deleteQueuedAiAction(action.id);
-      continue;
-    }
-    if (action.attempts >= MAX_QUEUE_ATTEMPTS) {
-      // Permanently failing work (bad payload, revoked key) would otherwise be
-      // retried on every drain for the life of the install.
-      await deleteQueuedAiAction(action.id);
-      continue;
-    }
+async function processQueuedActions(credentials: {
+  provider: AiProvider;
+  apiKey: string;
+}): Promise<void> {
+  for (;;) {
+    // Read again each time, so a cook logged during the drain is picked up too.
+    // Untried actions come first; one that keeps failing cannot hold them up.
+    const [action] = await listQueuedAiActions();
+    if (!action || (action.attempts > 0 && Date.now() < retryAt)) return;
     try {
-      const payload = JSON.parse(action.payload_json) as {
+      const { recipeId, cookLogId, note } = JSON.parse(action.payload_json) as {
         recipeId: string;
         cookLogId: string;
         note: string;
       };
-      const recipe = await getRecipeById(payload.recipeId);
-      if (!recipe) {
-        await deleteQueuedAiAction(action.id);
-        continue;
+      const recipe = await getRecipeById(recipeId);
+      if (recipe?.cookLogs.some((log) => log.id === cookLogId)) {
+        const suggestions = await suggestRecipeAdjustmentsFromCookNote({
+          recipe,
+          note,
+          provider: credentials.provider,
+          apiKey: credentials.apiKey,
+        });
+        await createRecipeAdjustment({ recipeId, cookLogId, suggestions });
       }
-      const credentials = await getAiCredentials();
-      if (!credentials.ok) {
+    } catch (error) {
+      retryAt = Date.now() + RETRY_DELAY_MS;
+      const attempts = action.attempts + 1;
+      const age = Date.now() - Date.parse(action.created_at);
+      if (attempts >= MAX_ATTEMPTS || (attempts >= MIN_ATTEMPTS && age > GIVE_UP_AFTER_MS)) {
+        await deleteQueuedAiAction(action.id);
+      } else {
         await markQueuedAiActionAttempt(
           action.id,
-          credentials.reason === 'disabled' ? 'AI is off' : 'Missing API key'
+          error instanceof Error ? error.message : 'Unknown error'
         );
-        continue;
       }
-      const suggestions = await suggestRecipeAdjustmentsFromCookNote({
-        recipe,
-        note: payload.note,
-        provider: credentials.provider,
-        apiKey: credentials.apiKey,
-      });
-      await createRecipeAdjustment({
-        recipeId: payload.recipeId,
-        cookLogId: payload.cookLogId,
-        suggestions,
-      });
-      await deleteQueuedAiAction(action.id);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unknown error';
-      await markQueuedAiActionAttempt(action.id, message);
+      return;
     }
+    await deleteQueuedAiAction(action.id);
   }
 }
