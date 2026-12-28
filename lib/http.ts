@@ -4,8 +4,8 @@
  * way back except killing the app.
  */
 
-/** Model calls are slow by nature; give them real headroom. */
-export const LLM_TIMEOUT_MS = 60_000;
+/** Every provider's model thinks before it answers; give them real headroom. */
+export const LLM_TIMEOUT_MS = 120_000;
 
 /** Plain HTTP fetches should fail fast. */
 export const WEB_TIMEOUT_MS = 20_000;

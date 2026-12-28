@@ -21,14 +21,13 @@ export function cleanModelJson(raw: string): string {
 export async function llmCompletion(
   provider: AiProvider,
   apiKey: string,
-  messages: LlmMessage[],
-  options?: { model?: string; temperature?: number }
+  messages: LlmMessage[]
 ): Promise<string> {
   if (provider === 'gemini') {
-    return geminiCompletion(apiKey, messages, options);
+    return geminiCompletion(apiKey, messages);
   }
   if (provider === 'anthropic') {
-    return claudeCompletion(apiKey, messages, options);
+    return claudeCompletion(apiKey, messages);
   }
-  return chatCompletion(apiKey, messages, options);
+  return chatCompletion(apiKey, messages);
 }

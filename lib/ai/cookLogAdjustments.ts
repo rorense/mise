@@ -203,8 +203,7 @@ export async function suggestRecipeAdjustmentsFromCookNote(params: {
     [
       { role: 'system', content: SYSTEM },
       { role: 'user', content: buildUserPrompt(params.recipe, params.note) },
-    ],
-    { temperature: 0.1 }
+    ]
   );
   return parseSuggestions(raw, params.recipe, params.note, minConfidence);
 }

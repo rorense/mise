@@ -3,14 +3,12 @@ import type { LlmMessage } from '@/lib/llm';
 
 const GEMINI_BASE =
   'https://generativelanguage.googleapis.com/v1beta/models';
+const GEMINI_MODEL = 'gemini-4-carbon';
 
 export async function geminiCompletion(
   apiKey: string,
-  messages: LlmMessage[],
-  options?: { model?: string; temperature?: number }
+  messages: LlmMessage[]
 ): Promise<string> {
-  const model = options?.model ?? 'gemini-1.5-flash';
-  const temperature = options?.temperature ?? 0.4;
   const systemText = messages
     .filter((m) => m.role === 'system')
     .map((m) => m.content)
@@ -23,7 +21,7 @@ export async function geminiCompletion(
       parts: [{ text: m.content }],
     }));
   const res = await fetchWithTimeout(
-    `${GEMINI_BASE}/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+    `${GEMINI_BASE}/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`,
     {
       method: 'POST',
       headers: {
@@ -39,7 +37,8 @@ export async function geminiCompletion(
           : {}),
         contents,
         generationConfig: {
-          temperature,
+          // Gemini 4 ignores `temperature`; thinking level is the control instead.
+          thinkingConfig: { thinkingLevel: 'high' },
         },
       }),
     },

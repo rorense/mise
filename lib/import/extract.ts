@@ -395,8 +395,7 @@ ${methodFeedback}`
       [
         { role: 'system', content: SYSTEM },
         { role: 'user', content: user },
-      ],
-      { temperature: 0.2 }
+      ]
     );
 
     const parsed = parseRecipeJson(cleanModelJson(raw));

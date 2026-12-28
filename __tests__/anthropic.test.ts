@@ -31,8 +31,7 @@ describe('claudeCompletion', () => {
         { role: 'system', content: 'Rules A' },
         { role: 'assistant', content: 'stale reply left by history trimming' },
         { role: 'user', content: 'Extract this' },
-      ],
-      { temperature: 0.2 }
+      ]
     );
 
     expect(out).toBe('{"title":"Curry"}');

@@ -2,29 +2,21 @@ import Anthropic from '@anthropic-ai/sdk';
 import { LLM_TIMEOUT_MS } from '@/lib/http';
 import type { LlmMessage } from '@/lib/llm';
 
-const DEFAULT_MODEL = 'claude-opus-5-5';
+const CLAUDE_MODEL = 'claude-opus-5-5';
 
 /**
- * Claude thinks before it answers, so a long recipe extraction can take
- * noticeably longer than the other providers. The SDK enforces this itself;
- * it does not go through `fetchWithTimeout`.
- */
-const CLAUDE_TIMEOUT_MS = LLM_TIMEOUT_MS * 2;
-
-/**
- * Claude Opus 5.5 rejects sampling parameters, so the callers' `temperature`
- * is ignored here; `effort` is the control instead. Effort is set to `high`
- * because import and cook-note suggestions favour accuracy over speed.
+ * Claude Opus 5.5 rejects sampling parameters such as `temperature`; `effort`
+ * is the control instead. It is set to `high` because import and cook-note
+ * suggestions favour accuracy over speed.
  *
  * Non-streaming on purpose: React Native's fetch cannot read a response body
  * as a stream.
  */
 export async function claudeCompletion(
   apiKey: string,
-  messages: LlmMessage[],
-  options?: { model?: string; temperature?: number }
+  messages: LlmMessage[]
 ): Promise<string> {
-  const client = new Anthropic({ apiKey, timeout: CLAUDE_TIMEOUT_MS, maxRetries: 1 });
+  const client = new Anthropic({ apiKey, timeout: LLM_TIMEOUT_MS, maxRetries: 1 });
 
   const system = messages
     .filter((m) => m.role === 'system')
@@ -41,7 +33,7 @@ export async function claudeCompletion(
   let response: Anthropic.Beta.BetaMessage;
   try {
     response = await client.beta.messages.create({
-      model: options?.model ?? DEFAULT_MODEL,
+      model: CLAUDE_MODEL,
       max_tokens: 16000,
       ...(system ? { system } : {}),
       messages: turns,
