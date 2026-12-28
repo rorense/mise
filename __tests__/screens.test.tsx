@@ -40,8 +40,6 @@ jest.mock('react-native-safe-area-context', () => ({
 jest.mock('@/lib/secrets', () => ({
   getAppearance: jest.fn(async () => null),
   setAppearance: jest.fn(async () => undefined),
-  getOnboarded: jest.fn(async () => true),
-  setOnboarded: jest.fn(async () => undefined),
 }));
 
 jest.mock('@/lib/ai/offlineQueue', () => ({
@@ -71,6 +69,17 @@ jest.mock('@/data/recipes', () => ({
     },
   ]),
   restoreRecipeVersion: jest.fn(async () => true),
+  getCookLogById: jest.fn(async () => ({
+    log: {
+      id: 'log-1',
+      recipeId: 'recipe-1',
+      cookedAt: '2026-01-02T10:00:00.000Z',
+      notes: 'Needs more salt',
+      createdAt: '2026-01-02T10:00:00.000Z',
+    },
+    recipeTitle: 'Roast Chicken',
+  })),
+  deleteCookLog: jest.fn(async () => undefined),
 }));
 
 // `jest.mock` calls above are hoisted over these, so the screens load against
@@ -78,13 +87,12 @@ jest.mock('@/data/recipes', () => ({
 // needs the explicit `.tsx` (see the note at the top of this file).
 /* eslint-disable @typescript-eslint/no-require-imports */
 const LibraryScreen = require('@/app/index.tsx').default as React.ComponentType;
-const OnboardingScreen = require('@/app/onboarding.tsx').default as React.ComponentType;
+const CookLogScreen = require('@/app/cook-log/[id].tsx').default as React.ComponentType;
 const VersionsScreen = require('@/app/recipe/versions/[id].tsx')
   .default as React.ComponentType;
-const { setOnboarded } = require('@/lib/secrets') as {
-  setOnboarded: jest.Mock;
-};
-const { restoreRecipeVersion } = require('@/data/recipes') as {
+const { deleteCookLog, listRecipeCards, restoreRecipeVersion } = require('@/data/recipes') as {
+  deleteCookLog: jest.Mock;
+  listRecipeCards: jest.Mock;
   restoreRecipeVersion: jest.Mock;
 };
 /* eslint-enable @typescript-eslint/no-require-imports */
@@ -189,25 +197,39 @@ describe('library screen', () => {
   });
 });
 
-describe('onboarding screen', () => {
-  it('renders the welcome copy and quick-start steps', async () => {
-    const tree = await renderScreen(<OnboardingScreen />);
-    const body = textIn(tree);
+describe('empty library', () => {
+  it('says there are no recipes only once the first query has returned', async () => {
+    let finishQuery!: (rows: never[]) => void;
+    listRecipeCards.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishQuery = resolve;
+      })
+    );
+    const tree = await renderScreen(<LibraryScreen />);
+    expect(textIn(tree)).toContain('Mise en');
+    expect(textIn(tree)).not.toContain('No recipes yet');
 
-    expect(body).toContain('Welcome to Mise en');
-    expect(body).toContain('Quick start');
-    expect(body).toContain('Log each cook with a photo and notes.');
+    await act(async () => finishQuery([]));
+    expect(textIn(tree)).toContain('No recipes yet');
+
+    act(() => pressableLabelled(tree.root, 'Add your first recipe').props.onPress());
+    expect(mockRouter.push).toHaveBeenCalledWith('/import');
   });
+});
 
-  it('marks onboarding done and lands on the library', async () => {
-    const tree = await renderScreen(<OnboardingScreen />);
+describe('cook entry screen', () => {
+  it('deletes only after confirming, then goes back one screen', async () => {
+    const tree = await renderScreen(<CookLogScreen />);
+
+    act(() => pressableLabelled(tree.root, 'Delete this cook log entry').props.onPress());
+    expect(deleteCookLog).not.toHaveBeenCalled();
+    expect(mockRouter.back).not.toHaveBeenCalled();
 
     await act(async () => {
-      await pressableLabelled(tree.root, 'Start using Mise en').props.onPress();
+      await pressableLabelled(tree.root, 'Delete').props.onPress();
     });
-
-    expect(setOnboarded).toHaveBeenCalledWith(true);
-    expect(mockRouter.replace).toHaveBeenCalledWith('/');
+    expect(deleteCookLog).toHaveBeenCalledWith('log-1');
+    expect(mockRouter.back).toHaveBeenCalledTimes(1);
   });
 });
 

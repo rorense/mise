@@ -490,7 +490,7 @@ export default function RecipeFormScreen() {
         <>
           <TextField
             accessibilityLabel="Recipe text to parse"
-            hint="Paste ingredients and instructions in one block; we will split them into ingredients and steps."
+            hint="Replaces the title, servings, cuisine, tags, ingredients and steps in this form."
             multiline
             value={rawPasteText}
             onChangeText={setRawPasteText}

@@ -839,12 +839,8 @@ export async function saveRecipe(recipe: Omit<Recipe, 'cookLogs'>): Promise<void
   });
 }
 
-export async function addCookLog(
-  entry: CookLog,
-  options?: { clearWantToCook?: boolean }
-): Promise<void> {
+export async function addCookLog(entry: CookLog): Promise<void> {
   const db = await getDatabase();
-  const clearWantToCook = options?.clearWantToCook ?? true;
   await db.runAsync(
     `INSERT INTO cook_logs (id, recipe_id, cooked_at, photo_uri, notes, rating, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -859,9 +855,7 @@ export async function addCookLog(
     ]
   );
   await db.runAsync(
-    clearWantToCook
-      ? 'UPDATE recipes SET updated_at = ?, want_to_cook = 0 WHERE id = ?'
-      : 'UPDATE recipes SET updated_at = ? WHERE id = ?',
+    'UPDATE recipes SET updated_at = ?, want_to_cook = 0 WHERE id = ?',
     [new Date().toISOString(), entry.recipeId]
   );
 }
@@ -1090,29 +1084,14 @@ export async function deleteCookLog(id: string): Promise<void> {
     photo_uri: string | null;
   }>('SELECT recipe_id, photo_uri FROM cook_logs WHERE id = ?', [id]);
   await db.runAsync('DELETE FROM cook_logs WHERE id = ?', [id]);
-  // The photo file is deliberately left on disk: deleting it here made undo
-  // restore a row pointing at nothing. Storage cleanup reclaims it later.
+  // The photo file stays on disk until storage cleanup, because the recipe may
+  // use it as its main photo.
   if (row) {
     await db.runAsync(
       'UPDATE recipes SET updated_at = ? WHERE id = ?',
       [new Date().toISOString(), row.recipe_id]
     );
   }
-}
-
-export async function deleteCookLogWithUndoData(
-  id: string
-): Promise<CookLog | null> {
-  const info = await getCookLogById(id);
-  if (!info) return null;
-  await deleteCookLog(id);
-  return info.log;
-}
-
-export async function restoreDeletedCookLog(log: CookLog): Promise<void> {
-  // Undo restores the log exactly as it was; it should not also re-clear the
-  // recipe's want-to-cook flag as a side effect.
-  await addCookLog(log, { clearWantToCook: false });
 }
 
 export async function deleteRecipe(id: string): Promise<void> {

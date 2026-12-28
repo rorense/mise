@@ -4,7 +4,6 @@ import {
   IconButton,
   ImageScrim,
   ModalCard,
-  ScreenLoading,
   SegmentedControl,
   Text,
   TextField,
@@ -19,7 +18,6 @@ import {
   type RecipeListItem,
 } from '@/data/recipes';
 import { drainOfflineAiQueue } from '@/lib/ai/offlineQueue';
-import { getOnboarded } from '@/lib/secrets';
 import type { ThemeColors } from '@/theme/colors';
 import { useTheme } from '@/theme/ThemeContext';
 import { control, elevation, radius, space } from '@/theme/tokens';
@@ -99,24 +97,8 @@ export default function LibraryScreen() {
   const [cuisines, setCuisines] = useState<string[]>([]);
   const [sortMenu, setSortMenu] = useState(false);
   const [filterMenu, setFilterMenu] = useState(false);
-  const [onboardingChecked, setOnboardingChecked] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const reloadSeqRef = useRef(0);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      const done = await getOnboarded();
-      if (cancelled) return;
-      if (!done) {
-        router.replace('/onboarding');
-        return;
-      }
-      setOnboardingChecked(true);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [router]);
 
   // Typing updates `query` immediately so the field stays responsive, but the
   // database work is driven by `debouncedQuery` so a burst of keystrokes costs
@@ -137,6 +119,7 @@ export default function LibraryScreen() {
     setTags(t);
     setCuisines(c);
     setItems(rows);
+    setLoaded(true);
   }, [debouncedQuery, filter, sort]);
 
   useFocusEffect(
@@ -200,10 +183,6 @@ export default function LibraryScreen() {
       ? filter.type
       : 'other';
   const sortLabel = SORT_OPTIONS.find(([value]) => value === sort)?.[1] ?? '';
-
-  if (!onboardingChecked) {
-    return <ScreenLoading />;
-  }
 
   const listHeader = (
     <View style={{ paddingHorizontal: grid ? GUTTER : 0, gap: space.md, marginBottom: CARD_GAP }}>
@@ -321,7 +300,8 @@ export default function LibraryScreen() {
         contentContainerStyle={listContentStyle}
         ListHeaderComponent={items.length > 0 ? listHeader : null}
         ListEmptyComponent={
-          lead ? null : (
+          // Until the first query returns, an empty list does not mean an empty library.
+          lead || !loaded ? null : (
             <View style={{ padding: space.xxxl, alignItems: 'center', gap: space.lg }}>
               <Ionicons
                 name={hasActiveSearchOrFilter ? 'search-outline' : 'restaurant-outline'}

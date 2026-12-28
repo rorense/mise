@@ -23,7 +23,7 @@
 - **Contrast:** Text on a filled control uses the matching `on*` token
   (`onPrimaryFill`, `onPrimarySoft`, `onDestructiveFill`), never `'#fff'`. The
   pairs in `theme/colors.ts` are chosen to clear WCAG AA in both modes.
-- **Storage:** `expo-sqlite` for all structured recipe data; `expo-file-system` for cook photos; `expo-secure-store` for appearance and onboarding preferences.
+- **Storage:** `expo-sqlite` for all structured recipe data; `expo-file-system` for cook photos; `expo-secure-store` for AI keys, appearance and other preferences.
 - **Secrets:** API keys currently come from `EXPO_PUBLIC_*` env vars, which Metro
   **inlines into the shipped bundle** — they are not secret. Do not commit build
   output. Moving to a proxy or per-user keys in `expo-secure-store` is open work.

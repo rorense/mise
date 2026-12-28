@@ -14,7 +14,6 @@ const KEY_AI_API: Record<AiProvider, string> = {
 };
 
 const KEY_APPEARANCE = 'mise_appearance';
-const KEY_ONBOARDED = 'mise_onboarded';
 const KEY_SEEN_STEP_DRAG_HINT = 'mise_seen_step_drag_hint';
 const KEY_AI_PROVIDER = 'mise_ai_provider';
 const KEY_AI_ENABLED = 'mise_ai_enabled';
@@ -63,15 +62,6 @@ export async function getAppearance(): Promise<AppearanceMode | null> {
 
 export async function setAppearance(mode: AppearanceMode): Promise<void> {
   await SecureStore.setItemAsync(KEY_APPEARANCE, mode);
-}
-
-export async function getOnboarded(): Promise<boolean> {
-  const v = await SecureStore.getItemAsync(KEY_ONBOARDED);
-  return v === '1';
-}
-
-export async function setOnboarded(done: boolean): Promise<void> {
-  await SecureStore.setItemAsync(KEY_ONBOARDED, done ? '1' : '0');
 }
 
 export async function getSeenStepDragHint(): Promise<boolean> {

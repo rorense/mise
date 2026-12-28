@@ -1,14 +1,9 @@
-import { AppDialog } from '@/components/AppDialog';
 import { BackButton } from '@/components/BackButton';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { FullscreenImageViewer } from '@/components/FullscreenImageViewer';
 import { Button, Card, ScreenLoading, Text } from '@/components/ui';
 import { pressedStyle } from '@/components/ui/press';
-import {
-  deleteCookLogWithUndoData,
-  getCookLogById,
-  restoreDeletedCookLog,
-} from '@/data/recipes';
+import { deleteCookLog, getCookLogById } from '@/data/recipes';
 import { useTheme } from '@/theme/ThemeContext';
 import { space } from '@/theme/tokens';
 import { Ionicons } from '@expo/vector-icons';
@@ -27,10 +22,6 @@ export default function CookLogScreen() {
   const [data, setData] = useState<Awaited<ReturnType<typeof getCookLogById>>>(null);
   const [fullscreenImageUri, setFullscreenImageUri] = useState<string | null>(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-  const [undoDialog, setUndoDialog] = useState(false);
-  const [deletedLog, setDeletedLog] = useState<Awaited<
-    ReturnType<typeof deleteCookLogWithUndoData>
-  > | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -132,39 +123,13 @@ export default function CookLogScreen() {
       <ConfirmDialog
         visible={showDeleteConfirm}
         title="Delete this cook entry?"
-        message="The photo will be removed from the app."
+        message="Its notes, rating and photo will be removed from the app. This cannot be undone."
         confirmLabel="Delete"
         destructive
         onCancel={() => setShowDeleteConfirm(false)}
         onConfirm={async () => {
           setShowDeleteConfirm(false);
-          const removed = await deleteCookLogWithUndoData(log.id);
-          setDeletedLog(removed);
-          setUndoDialog(true);
-        }}
-      />
-      <AppDialog
-        visible={undoDialog}
-        title="Entry deleted"
-        message="You can undo this action now."
-        actions={[
-          {
-            label: 'Undo',
-            onPress: async () => {
-              if (deletedLog) {
-                await restoreDeletedCookLog(deletedLog);
-              }
-              router.back();
-            },
-          },
-          {
-            label: 'Done',
-            variant: 'primary',
-            onPress: () => router.back(),
-          },
-        ]}
-        onClose={() => {
-          setUndoDialog(false);
+          await deleteCookLog(log.id);
           router.back();
         }}
       />
