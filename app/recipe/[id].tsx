@@ -98,7 +98,7 @@ function formatShortDate(iso: string): string {
 const READ_MODE_BODY = { fontSize: 17, lineHeight: 27 } as const;
 
 export default function RecipeDetailScreen() {
-  const { id, fromImport } = useLocalSearchParams<{ id: string; fromImport?: string }>();
+  const { id } = useLocalSearchParams<{ id: string }>();
   const { colors, resolved } = useTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -134,7 +134,6 @@ export default function RecipeDetailScreen() {
     stop: stopTimer,
   } = useStepTimer();
   const [aiEnabled, setAiEnabled] = useState(false);
-  const shouldBackToHome = fromImport === '1' || fromImport === 'true';
 
   const reload = useCallback(async () => {
     setIsLoading(true);
@@ -614,10 +613,7 @@ export default function RecipeDetailScreen() {
       behavior="padding"
     >
       <View style={{ flex: 1, backgroundColor: colors.background }}>
-        <BackButton
-          overImage={Boolean(hero)}
-          onPress={shouldBackToHome ? () => router.replace('/') : undefined}
-        />
+        <BackButton overImage={Boolean(hero)} />
         <ScrollView
           ref={scrollRef}
           keyboardShouldPersistTaps="handled"

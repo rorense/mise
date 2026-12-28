@@ -15,7 +15,8 @@ function draftFilePath(): string | null {
   return dir ? `${dir}import-draft.json` : null;
 }
 
-async function writeDraftFile(value: Draft): Promise<void> {
+/** Keeps an import for later: the import screen offers it the next time it opens. */
+export async function saveImportDraftForLater(value: Draft): Promise<void> {
   const path = draftFilePath();
   if (!path) return;
   try {
@@ -27,7 +28,7 @@ async function writeDraftFile(value: Draft): Promise<void> {
 
 export function setImportDraft(recipe: Draft): void {
   draft = recipe;
-  void writeDraftFile(recipe);
+  void saveImportDraftForLater(recipe);
 }
 
 export function takeImportDraft(): Draft | null {

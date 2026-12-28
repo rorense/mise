@@ -5,16 +5,17 @@ import { importFromManualText, importFromUrl } from '@/lib/import/pipeline';
 import {
   clearSavedImportDraft,
   loadSavedImportDraft,
+  saveImportDraftForLater,
   setImportDraft,
 } from '@/lib/importDraftStore';
-import {
-  useKeyboardSafeScroll,
-} from '@/lib/ui/keyboardSafe';
+import type { AiProvider } from '@/lib/secrets';
+import { useKeyboardSafeScroll } from '@/lib/ui/keyboardSafe';
 import { space } from '@/theme/tokens';
+import type { Recipe } from '@/types/recipe';
 import NetInfo from '@react-native-community/netinfo';
 import * as Clipboard from 'expo-clipboard';
 import { useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ScrollView } from 'react-native';
 
 type ImportTab = 'url' | 'paste';
@@ -41,7 +42,16 @@ export default function ImportScreen() {
     })();
   }, []);
 
-  // An import still on disk here means the app closed before it was saved.
+  const isMounted = useRef(true);
+  useEffect(() => {
+    isMounted.current = true;
+    return () => {
+      isMounted.current = false;
+    };
+  }, []);
+
+  // An import still on disk here was never saved: the app closed first, or it
+  // finished after this screen was left.
   useEffect(() => {
     (async () => {
       const saved = await loadSavedImportDraft();
@@ -56,7 +66,7 @@ export default function ImportScreen() {
             variant: 'primary',
             onPress: () => {
               setImportDraft(saved);
-              router.push('/recipe/form');
+              router.replace('/recipe/form');
             },
           },
         ],
@@ -103,6 +113,28 @@ export default function ImportScreen() {
     });
   };
 
+  const runImport = async (
+    extract: (ai: { provider: AiProvider; key: string }) => Promise<Omit<Recipe, 'cookLogs'>>
+  ) => {
+    setBusy(true);
+    try {
+      const ai = await getAiConfig();
+      if (!ai) return;
+      const draft = await extract(ai);
+      // Opening the form now would land on top of whatever the user moved on to.
+      if (!isMounted.current) {
+        await saveImportDraftForLater(draft);
+        return;
+      }
+      setImportDraft(draft);
+      router.replace('/recipe/form');
+    } catch (e) {
+      importFailed(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const runUrlImport = async () => {
     const trimmedUrl = url.trim();
     if (!trimmedUrl) {
@@ -121,20 +153,7 @@ export default function ImportScreen() {
       });
       return;
     }
-    const ai = await getAiConfig();
-    if (!ai) {
-      return;
-    }
-    setBusy(true);
-    try {
-      const draft = await importFromUrl(trimmedUrl, ai.provider, ai.key);
-      setImportDraft(draft);
-      router.push('/recipe/form');
-    } catch (e) {
-      importFailed(e);
-    } finally {
-      setBusy(false);
-    }
+    await runImport((ai) => importFromUrl(trimmedUrl, ai.provider, ai.key));
   };
 
   const runBatchPasteImport = async () => {
@@ -146,25 +165,9 @@ export default function ImportScreen() {
       });
       return;
     }
-    const ai = await getAiConfig();
-    if (!ai) {
-      return;
-    }
-    setBusy(true);
-    try {
-      const draft = await importFromManualText(
-        trimmedText,
-        ai.provider,
-        ai.key,
-        'manual'
-      );
-      setImportDraft(draft);
-      router.push('/recipe/form');
-    } catch (e) {
-      importFailed(e);
-    } finally {
-      setBusy(false);
-    }
+    await runImport((ai) =>
+      importFromManualText(trimmedText, ai.provider, ai.key, 'manual')
+    );
   };
 
   return (

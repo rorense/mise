@@ -1,5 +1,5 @@
 import { fetchWithTimeout, WEB_TIMEOUT_MS } from '@/lib/http';
-import { excerptHtml, extractJsonLdRecipeHint } from '@/lib/import/jsonLd';
+import { extractJsonLdRecipe, htmlToText } from '@/lib/import/jsonLd';
 import { extractRecipeFromText } from '@/lib/import/extract';
 import type { AiProvider } from '@/lib/secrets';
 import type { Recipe, SourceType } from '@/types/recipe';
@@ -25,11 +25,12 @@ export async function importFromUrl(
     throw new Error(`Could not download page (${res.status})`);
   }
   const html = await res.text();
-  const hint = extractJsonLdRecipeHint(html);
-  const excerpt = excerptHtml(html, 12000);
-  const content = hint
-    ? `Structured hint:\nTitle: ${hint.title ?? ''}\nDescription: ${hint.description ?? ''}\n\nPage excerpt:\n${excerpt}`
-    : excerpt;
+  const structured = extractJsonLdRecipe(html);
+  const text = htmlToText(html);
+  // The structured data comes first so a long page cannot push it past the limit.
+  const content = structured
+    ? `Structured recipe data from the page:\n${structured}\n\nPage text:\n${text}`
+    : text;
   return extractRecipeFromText(provider, apiKey, {
     sourceType: 'url',
     sourceUrl: normalized,

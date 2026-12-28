@@ -11,21 +11,15 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
  * title.
  */
 export function BackButton({
-  onPress,
   /** Set when the button sits over a photo rather than the page background. */
   overImage = false,
 }: {
-  onPress?: () => void;
   overImage?: boolean;
 }) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
 
   const handlePress = () => {
-    if (onPress) {
-      onPress();
-      return;
-    }
     if (router.canGoBack()) router.back();
     else router.replace('/');
   };

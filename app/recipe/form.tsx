@@ -353,15 +353,10 @@ export default function RecipeFormScreen() {
     try {
       await saveRecipe(recipe);
       setBaseline(JSON.stringify(recipe));
-      if (!recipeId && startedFromImport) {
-        void clearSavedImportDraft();
-        router.replace({
-          pathname: '/recipe/[id]',
-          params: { id: recipe.id, fromImport: '1' },
-        });
-        return;
-      }
-      router.replace(`/recipe/${recipe.id}`);
+      if (startedFromImport) void clearSavedImportDraft();
+      // An edit was opened from the recipe, which is still underneath.
+      if (recipeId && router.canGoBack()) router.back();
+      else router.replace(`/recipe/${recipe.id}`);
     } catch (e) {
       setDialog({
         title: 'Save failed',
@@ -984,7 +979,7 @@ export default function RecipeFormScreen() {
         title={startedFromImport ? 'Discard this import?' : 'Discard changes?'}
         message={
           startedFromImport
-            ? 'This recipe has not been saved yet.'
+            ? 'This recipe has not been saved yet. To get it back you would have to import it again.'
             : 'Your edits to this recipe have not been saved.'
         }
         confirmLabel="Discard"

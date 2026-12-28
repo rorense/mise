@@ -1,6 +1,7 @@
 import RecipeFormScreen from '@/app/recipe/form';
 import ImportScreen from '@/app/import/index';
-import { saveRecipe } from '@/data/recipes';
+import { getRecipeById, saveRecipe } from '@/data/recipes';
+import { importFromUrl } from '@/lib/import/pipeline';
 import { setImportDraft } from '@/lib/importDraftStore';
 import { files } from '@/test-utils/memoryFiles';
 import { ThemeProvider } from '@/theme/ThemeContext';
@@ -8,21 +9,26 @@ import type { Ingredient, Recipe } from '@/types/recipe';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 
+let mockParams: { recipeId?: string } = {};
 const mockRouter = { push: jest.fn(), back: jest.fn(), replace: jest.fn(), canGoBack: () => true };
 
 jest.mock('expo-router', () => ({
   useRouter: () => mockRouter,
-  useLocalSearchParams: () => ({}),
+  useLocalSearchParams: () => mockParams,
 }));
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
 jest.mock('react-native-draggable-flatlist', () => ({ __esModule: true, default: () => null }));
-jest.mock('@react-native-community/netinfo', () => ({ fetch: jest.fn() }));
+jest.mock('@react-native-community/netinfo', () => ({
+  fetch: jest.fn(async () => ({ isConnected: true })),
+}));
 jest.mock('expo-clipboard', () => ({ getStringAsync: jest.fn(async () => '') }));
 jest.mock('expo-file-system/legacy', () => jest.requireActual('@/test-utils/memoryFiles').legacyFileSystem);
-jest.mock('@/lib/aiConfig', () => ({}));
-jest.mock('@/lib/import/pipeline', () => ({}));
+jest.mock('@/lib/aiConfig', () => ({
+  getAiCredentials: jest.fn(async () => ({ ok: true, provider: 'openai', apiKey: 'test' })),
+}));
+jest.mock('@/lib/import/pipeline', () => ({ importFromUrl: jest.fn() }));
 jest.mock('@/lib/secrets', () => ({
   getAppearance: jest.fn(async () => null),
   getSeenStepDragHint: jest.fn(async () => true),
@@ -97,6 +103,7 @@ async function openImport(ingredient: Partial<Ingredient> = {}) {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockParams = {};
   files.clear();
 });
 afterEach(() => act(() => tree.unmount()));
@@ -152,6 +159,22 @@ describe('recipe form', () => {
     expect(files.has(SAVED_DRAFT)).toBe(false);
   });
 
+  it('goes back to the recipe after an edit, and opens it after an import', async () => {
+    mockParams = { recipeId: 'r1' };
+    (getRecipeById as jest.Mock).mockResolvedValueOnce({ ...draftWith({}), cookLogs: [] });
+    await render(<RecipeFormScreen />);
+    await fire(/^Save/, 'onPress');
+    expect(mockRouter.back).toHaveBeenCalledTimes(1);
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+    await act(async () => tree.unmount());
+
+    mockParams = {};
+    await openImport();
+    await fire(/^Save/, 'onPress');
+    expect(mockRouter.back).toHaveBeenCalledTimes(1);
+    expect(mockRouter.replace).toHaveBeenCalledWith('/recipe/r1');
+  });
+
   it('forgets the recovery copy once the import is saved', async () => {
     await openImport();
     await fire(/^Save/, 'onPress');
@@ -166,11 +189,38 @@ describe('import screen', () => {
     expect(shows('Unsaved import found')).toBe(true);
 
     await fire('Open', 'onPress');
-    expect(mockRouter.push).toHaveBeenCalledWith('/recipe/form');
+    expect(mockRouter.replace).toHaveBeenCalledWith('/recipe/form');
     await act(async () => tree.unmount());
     await render(<RecipeFormScreen />);
     await fire(/^Save/, 'onPress');
     expect(savedIngredient()).toMatchObject({ quantity: 500, unit: 'g', name: 'flour' });
+  });
+
+  it('keeps an import that finishes after the screen was left, without opening it', async () => {
+    let finish!: (draft: unknown) => void;
+    (importFromUrl as jest.Mock).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+    );
+    await render(<ImportScreen />);
+    await fire('Recipe URL', 'onChangeText', 'https://example.com/bread');
+    const press = tree.root.findAll(
+      (node) => node.props.accessibilityLabel === 'Import from this URL' && node.props.onPress
+    )[0].props.onPress as () => Promise<void>;
+    let importing!: Promise<void>;
+    await act(async () => {
+      importing = press();
+    });
+
+    await act(async () => tree.unmount());
+    finish(draftWith({}));
+    await importing;
+    expect(mockRouter.push).not.toHaveBeenCalled();
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+
+    await render(<ImportScreen />);
+    expect(shows('Unsaved import found')).toBe(true);
   });
 
   it('says nothing when there is no unsaved import', async () => {

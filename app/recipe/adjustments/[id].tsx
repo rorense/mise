@@ -87,6 +87,11 @@ export default function RecipeAdjustmentsReviewScreen() {
     );
   }
 
+  const returnToRecipe = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace(`/recipe/${adjustment.recipeId}`);
+  };
+
   return (
     <Screen
       scroll
@@ -109,7 +114,7 @@ export default function RecipeAdjustmentsReviewScreen() {
               });
               setBusyAction(null);
               if (success) {
-                router.replace(`/recipe/${adjustment.recipeId}`);
+                returnToRecipe();
               }
             }}
           />
@@ -124,7 +129,7 @@ export default function RecipeAdjustmentsReviewScreen() {
               setBusyAction('ignore');
               await ignoreRecipeAdjustment(adjustment.id);
               setBusyAction(null);
-              router.replace(`/recipe/${adjustment.recipeId}`);
+              returnToRecipe();
             }}
           />
         </View>

@@ -1,9 +1,14 @@
 import { isRecord } from '@/lib/guards';
 import { newId } from '@/lib/id';
-import { cleanModelJson, llmCompletion } from '@/lib/llm';
+import { cleanModelJson, llmCompletion, type LlmMessage } from '@/lib/llm';
 import type { AiProvider } from '@/lib/secrets';
-import { isLikelySectionHeadingLabel } from '@/domain/scaling';
+import { isSectionHeadingLabel, normalizeSectionTitle } from '@/domain/scaling';
 import type { Ingredient, Recipe, SourceType, Step } from '@/types/recipe';
+
+/** Long enough for a recipe page with a story in front; the rest is comments and footer. */
+const MAX_SOURCE_CHARS = 60_000;
+
+const MAX_ATTEMPTS = 3;
 
 const SYSTEM = `You are a recipe extraction engine. Output ONLY valid minified JSON matching this TypeScript shape (no markdown fences):
 {
@@ -11,230 +16,204 @@ const SYSTEM = `You are a recipe extraction engine. Output ONLY valid minified J
   "baseServings": number,
   "cuisine": string | null,
   "tags": string[],
-  "ingredients": { "quantity": number, "unit": string | null, "name": string, "notes": string | null, "scalable": boolean, "amountMode": "exact" | "to_taste", "section"?: string | null }[],
-  "steps": { "instruction": string, "scalableQuantities"?: { "placeholder": string, "baseQuantity": number, "unit": string }[] }[]
+  "ingredients": { "quantity": number, "unit": string | null, "name": string, "notes": string | null, "scalable": boolean, "amountMode": "exact" | "to_taste", "section": string | null }[],
+  "steps": { "instruction": string, "scalableQuantities": { "placeholder": "{{qty_1}}", "baseQuantity": number, "unit": string }[] }[]
 }
 
-Rules:
+Source:
+- The content may hold structured recipe data and page text for the same recipe. Use both: the structured data shows which ingredients, steps and servings belong to the recipe, and the page text shows how ingredients are grouped. Where one gives a fuller amount than the other, such as "2 tbsp olive oil" against "2 olive oil", use the fuller one.
+- Do not add amounts, times or temperatures that the source does not give.
+- baseServings: the source's number of servings, or the lower number of a range. Estimate it only if the source gives none.
+- tags: short lowercase tokens like "dinner", "vegetarian".
+
+Ingredients:
 - Use only these units: g, kg, ml, l, cm, °C, cup, cups, tsp, tbsp, pinch. Never use imperial.
-- Preserve cup/cups/tsp/tbsp/pinch from the source when present; do NOT convert these to ml.
-- Convert other non-metric units to metric in the numbers you output.
-- Step instructions should be plain language without quantity placeholders, but still include timing, heat level, and doneness cues from the source in the step text.
-- For eggs, cloves, sprigs use unit null and round-friendly base quantities.
-- Default scalable to true for exact ingredients; only use scalable false for explicit non-scaling entries and heading rows.
-- Salt and pepper ingredients should always use amountMode "to_taste".
-- Use amountMode "to_taste" when an ingredient is by feel (e.g., chili flakes to taste). For "to_taste": quantity should be 0, unit should be null, and scalable should be false.
-- If ingredients are split into components/parts (e.g. "Sponge Cake", "Simple Syrup", "Whipping Cream"), set each ingredient item's "section" field to that component title.
-- If component headings appear as standalone lines, include them as dedicated heading rows with quantity: 0, unit: null, notes: null, scalable: false, amountMode: "exact".
-- Do NOT turn an ingredient into a heading just because quantity is unknown/missing. If unsure, keep it as an ingredient row.
-- Where a step names an ingredient amount that should scale with servings, replace the number with a placeholder like {{qty_1}} (numbered per step) and list it in that step's scalableQuantities with its baseQuantity and unit. Keep the unit in the sentence: "Add {{qty_1}} g flour".
+- Preserve cup/cups/tsp/tbsp/pinch from the source when present; do NOT convert these to ml. Convert other non-metric units to metric.
+- For eggs, cloves and sprigs use unit null and the source's number. Do not round it.
+- For a range, use the lower number.
+- An amount always goes in "quantity" and "unit", never only in "notes".
+- When the source gives an amount, keep it with amountMode "exact", even for salt and pepper and even if it also says "to taste".
+- When the source gives no amount, use amountMode "to_taste", quantity 0, unit null and scalable false. Keep it as an ingredient row; never leave it out.
+- Set scalable to true for every other ingredient, unless the source says its amount stays the same for any number of servings.
+- If the source splits ingredients into components (e.g. "Sponge Cake", "Simple Syrup"), set each ingredient's "section" to its component title, otherwise null. Do not add rows for the titles themselves.
+
+Steps:
+- Keep every distinct action, in the source's order, with its heat level, timing, temperatures, texture and visual cues, and doneness checks. Do not collapse several actions into one vague line.
+- Avoid vague instructions like "cook until done" unless the source gives no better detail.
+- Where a step names an ingredient amount that should scale with servings, replace the number with a placeholder like {{qty_1}} (numbered per step) and list it in that step's scalableQuantities with the same placeholder, its baseQuantity and its unit. Keep the unit in the sentence: "Add {{qty_1}} g flour".
 - Do NOT use placeholders for anything that does not scale: times, temperatures, tin sizes, counts of equipment.
-- If a step has no scalable amount, set scalableQuantities to [].
-- Method quality is critical: keep steps specific and practical. Preserve actionable details from source text including heat level, timing, temperatures, texture/visual cues, mixing order, and doneness checks.
-- Do not collapse multiple distinct actions into vague single lines.
-- Avoid vague instructions like "cook until done" unless the source gives no better detail. Prefer concrete wording.
-- tags: short lowercase tokens like "dinner", "vegetarian".`;
+- If a step has no scalable amount, set scalableQuantities to [].`;
 
+const FRACTION_CHARACTERS: Record<string, string> = {
+  '½': '1/2',
+  '⅓': '1/3',
+  '⅔': '2/3',
+  '¼': '1/4',
+  '¾': '3/4',
+  '⅛': '1/8',
+  '⅜': '3/8',
+  '⅝': '5/8',
+  '⅞': '7/8',
+};
+
+/** Reads the amount a value starts with: 2, "1.5", "1/2 cup", "1 ½ tsp". */
 function parseQuantityValue(raw: unknown): number | null {
-  if (typeof raw === 'number' && Number.isFinite(raw)) {
-    return raw;
-  }
+  if (typeof raw === 'number') return Number.isFinite(raw) && raw >= 0 ? raw : null;
   if (typeof raw !== 'string') return null;
-  const value = raw.trim();
-  if (!value) return null;
-  if (/^-?\d+(\.\d+)?$/.test(value)) {
-    const parsed = Number(value);
-    return Number.isFinite(parsed) ? parsed : null;
-  }
-  const mixed = value.match(/^(-?\d+)\s+(\d+)\/(\d+)$/);
-  if (mixed) {
-    const whole = Number(mixed[1]);
-    const numerator = Number(mixed[2]);
-    const denominator = Number(mixed[3]);
-    if (denominator !== 0) {
-      const sign = whole < 0 ? -1 : 1;
-      const absWhole = Math.abs(whole);
-      return sign * (absWhole + numerator / denominator);
-    }
-  }
-  const fraction = value.match(/^(-?\d+)\/(\d+)$/);
+  const value = raw
+    .replace(/[½⅓⅔¼¾⅛⅜⅝⅞]/g, (character) => ` ${FRACTION_CHARACTERS[character]}`)
+    .replace(/⁄/g, '/')
+    .trim();
+  // Also "1-1/2 cups" and "2 and 1/4 cups".
+  const fraction = value.match(/^(?:(\d+)(?:[\s-]+|\s+and\s+))?(\d+)\s*\/\s*(\d+)/);
   if (fraction) {
-    const numerator = Number(fraction[1]);
-    const denominator = Number(fraction[2]);
-    if (denominator !== 0) {
-      return numerator / denominator;
-    }
+    const [, whole = '0', numerator, denominator] = fraction;
+    if (Number(denominator) === 0) return null;
+    return Number(whole) + Number(numerator) / Number(denominator);
   }
-  const numericPrefix = value.match(/^-?\d+(\.\d+)?/);
-  if (numericPrefix) {
-    const parsed = Number(numericPrefix[0]);
-    return Number.isFinite(parsed) ? parsed : null;
-  }
-  return null;
+  const decimal = value.match(/^(?:\d+(?:\.\d+)?|\.\d+)/);
+  return decimal ? Number(decimal[0]) : null;
 }
 
-function parseInlineIngredientText(text: string): {
-  quantity: number;
-  unit: string | null;
-  name: string;
-} | null {
-  const trimmed = text.trim();
-  if (!trimmed) return null;
-  const qtyMatch = trimmed.match(
-    /^(\d+\s+\d+\/\d+|\d+\/\d+|\d+(?:\.\d+)?)\s+(.+)$/
+/** An amount the model left in the notes, as in "50 g, softened" or "1 batch of my jam". */
+function amountFromNotes(notes: string): { quantity: number; unit: string | null } | null {
+  const match = notes.match(
+    /^([\d\s./⁄½⅓⅔¼¾⅛⅜⅝⅞-]+)(kg|g|ml|l|cups?|tsp|tbsp|pinch|batch(?:es)?)\b/i
   );
-  if (!qtyMatch) return null;
-  const quantity = parseQuantityValue(qtyMatch[1]);
-  if (quantity === null || quantity <= 0) return null;
-  let rest = qtyMatch[2].trim();
-  let unit: string | null = null;
-  if (/^batch(?:es)?\b/i.test(rest)) {
-    rest = rest
-      .replace(/^batch(?:es)?\s+of\s+/i, '')
-      .replace(/^batch(?:es)?\s+/i, '')
-      .trim();
-  }
-  if (!rest) return null;
-  return { quantity, unit, name: rest };
+  const quantity = match ? parseQuantityValue(match[1]) : null;
+  if (!match || !quantity) return null;
+  const unit = match[2].toLowerCase();
+  return { quantity, unit: unit.startsWith('batch') ? null : unit };
 }
 
-function isSaltOrPepperIngredient(name: string): boolean {
-  return /\bsalt\b/i.test(name) || /\bpeppers?\b/i.test(name);
+function isSameTitle(a: string, b: string): boolean {
+  return a.localeCompare(b, undefined, { sensitivity: 'accent' }) === 0;
 }
 
-function parseIngredients(raw: unknown): Ingredient[] | null {
-  if (!Array.isArray(raw)) return null;
+function sectionOf(row: unknown): string {
+  return isRecord(row) && typeof row.section === 'string'
+    ? normalizeSectionTitle(row.section)
+    : '';
+}
+
+function parseIngredients(raw: unknown): Ingredient[] {
+  if (!Array.isArray(raw)) throw new Error('"ingredients" must be an array.');
   const out: Ingredient[] = [];
-  let sortOrder = 0;
-  let activeSection: string | null = null;
-  for (let index = 0; index < raw.length; index += 1) {
-    const row = raw[index];
-    if (!isRecord(row)) return null;
-    const rawName = typeof row.name === 'string' ? row.name.trim() : '';
-    if (!rawName) return null;
-    const quantityRaw = parseQuantityValue(row.quantity);
-    const unit = row.unit === null || row.unit === undefined ? null : String(row.unit).trim() || null;
+  let activeSection = '';
+
+  const openSection = (title: string) => {
+    if (isSameTitle(title, activeSection)) return;
+    activeSection = title;
+    out.push({
+      id: newId(),
+      quantity: 0,
+      unit: null,
+      name: title,
+      scalable: false,
+      amountMode: 'exact',
+      isSectionHeading: true,
+      sortOrder: out.length,
+    });
+  };
+
+  raw.forEach((row, index) => {
+    const name = isRecord(row) && typeof row.name === 'string' ? row.name.trim() : '';
+    if (!isRecord(row) || !name) {
+      throw new Error(`Ingredient ${index + 1} has no name.`);
+    }
+    const section = sectionOf(row);
+    if (section) openSection(section);
+
+    const hasNoAmount =
+      row.quantity === null || row.quantity === undefined || row.quantity === '';
+    let quantity = hasNoAmount ? 0 : parseQuantityValue(row.quantity);
+    // Words such as "some" are fine here; anywhere else they hide a real amount.
+    if (quantity === null && row.amountMode === 'to_taste') quantity = 0;
+    if (quantity === null) {
+      throw new Error(
+        `Ingredient ${index + 1} ("${name}"): quantity ${JSON.stringify(row.quantity)} is not a number.`
+      );
+    }
+    let unit =
+      row.unit === null || row.unit === undefined ? null : String(row.unit).trim() || null;
     const notes =
       row.notes === null || row.notes === undefined
         ? undefined
-        : String(row.notes);
-    const sectionRaw = typeof row.section === 'string' ? row.section.trim() : '';
-    const section = sectionRaw || null;
-    if (section && section !== activeSection) {
-      out.push({
-        id: newId(),
-        quantity: 0,
-        unit: null,
-        name: section,
-        notes: undefined,
-        scalable: false,
-        amountMode: 'exact',
-        isSectionHeading: true,
-        sortOrder: sortOrder++,
-      });
-      activeSection = section;
-    }
-    if (quantityRaw === null) return null;
-    const amountMode = row.amountMode === 'to_taste' ? 'to_taste' : 'exact';
-    const looksLikeToTasteText =
-      /to taste/i.test(rawName) || /to taste/i.test(notes ?? '');
-    const shouldForceToTaste = isSaltOrPepperIngredient(rawName);
-    const resolvedAmountMode =
-      looksLikeToTasteText || shouldForceToTaste ? 'to_taste' : amountMode;
-    const recoveredFromNotes =
-      typeof notes === 'string' ? parseInlineIngredientText(notes) : null;
-    const nextRow = index + 1 < raw.length ? raw[index + 1] : null;
-    const nextRowSection =
-      isRecord(nextRow) && typeof nextRow.section === 'string'
-        ? nextRow.section.trim()
-        : '';
-    const isReferencedByNextSection =
-      !!nextRowSection &&
-      nextRowSection.localeCompare(rawName, undefined, { sensitivity: 'accent' }) === 0;
-    const looksLikeSectionHeading =
-      quantityRaw <= 0 &&
+        : String(row.notes).trim() || undefined;
+
+    // The prompt asks for "section" instead of heading rows, but a model can
+    // still send one. Title case alone is no proof: "Olive Oil" has it too.
+    const isHeading =
+      quantity === 0 &&
       !unit &&
-      resolvedAmountMode === 'exact' &&
       row.scalable === false &&
-      (isLikelySectionHeadingLabel(rawName) ||
-        isReferencedByNextSection ||
-        recoveredFromNotes !== null);
-    const quantity = looksLikeSectionHeading ? 0 : quantityRaw;
-    if (looksLikeSectionHeading) {
-      if (rawName !== activeSection) {
-        out.push({
-          id: newId(),
-          quantity: 0,
-          unit: null,
-          name: rawName,
-          notes: undefined,
-          scalable: false,
-          amountMode: 'exact',
-          isSectionHeading: true,
-          sortOrder: sortOrder++,
-        });
-      }
-      activeSection = rawName;
-      if (recoveredFromNotes) {
-        out.push({
-          id: newId(),
-          quantity: recoveredFromNotes.quantity,
-          unit: recoveredFromNotes.unit,
-          name: recoveredFromNotes.name,
-          notes: undefined,
-          scalable: true,
-          amountMode: 'exact',
-          isSectionHeading: false,
-          sortOrder: sortOrder++,
-        });
-      }
-      continue;
+      row.amountMode !== 'to_taste' &&
+      (isSectionHeadingLabel(name) || isSameTitle(sectionOf(raw[index + 1]), name));
+    if (isHeading) {
+      openSection(normalizeSectionTitle(name));
+      return;
     }
+
+    let scalable = row.scalable !== false;
+    const recovered = quantity === 0 && notes ? amountFromNotes(notes) : null;
+    if (recovered) {
+      ({ quantity, unit } = recovered);
+      scalable = true;
+    }
+    const toTaste = quantity === 0;
     out.push({
       id: newId(),
-      quantity: resolvedAmountMode === 'to_taste' ? 0 : quantity,
-      unit: resolvedAmountMode === 'to_taste' ? null : unit,
-      name: rawName,
+      quantity,
+      unit: toTaste ? null : unit,
+      name,
       notes,
-      scalable: resolvedAmountMode === 'to_taste' ? false : !looksLikeSectionHeading,
-      amountMode: resolvedAmountMode,
+      scalable: !toTaste && scalable,
+      amountMode: toTaste ? 'to_taste' : 'exact',
       isSectionHeading: false,
-      sortOrder: sortOrder++,
+      sortOrder: out.length,
     });
-  }
+  });
   return out;
 }
 
-function parseSteps(raw: unknown): Step[] | null {
-  if (!Array.isArray(raw)) return null;
-  const out: Step[] = [];
-  let order = 0;
-  for (const row of raw) {
-    if (!isRecord(row)) return null;
-    const instruction =
-      typeof row.instruction === 'string' ? row.instruction : null;
-    if (!instruction) return null;
-    const sqRaw = Array.isArray(row.scalableQuantities)
-      ? row.scalableQuantities
-      : [];
+const PLACEHOLDER_RE = /\{\{\w+\}\}/g;
+
+function parseSteps(raw: unknown): Step[] {
+  if (!Array.isArray(raw)) throw new Error('"steps" must be an array.');
+  return raw.map((row, order) => {
+    const text =
+      isRecord(row) && typeof row.instruction === 'string' ? row.instruction.trim() : '';
+    if (!isRecord(row) || !text) throw new Error(`Step ${order + 1} has no instruction.`);
+    // Models also write {qty_1}, {{ qty_1 }} and a bare qty_1 in the list.
+    const instruction = text.replace(/\{+\s*(\w+)\s*\}+/g, '{{$1}}');
     const scalableQuantities: Step['scalableQuantities'] = [];
-    for (const q of sqRaw) {
-      if (!isRecord(q)) return null;
-      const placeholder =
-        typeof q.placeholder === 'string' ? q.placeholder : null;
-      const baseQuantity = Number(q.baseQuantity);
-      const unit = typeof q.unit === 'string' ? q.unit : '';
-      if (!placeholder || !Number.isFinite(baseQuantity)) return null;
-      scalableQuantities.push({ placeholder, baseQuantity, unit });
+    for (const entry of Array.isArray(row.scalableQuantities) ? row.scalableQuantities : []) {
+      if (!isRecord(entry) || typeof entry.placeholder !== 'string') continue;
+      const placeholder = `{{${entry.placeholder.replace(/[{}\s]/g, '')}}}`;
+      const baseQuantity = parseQuantityValue(entry.baseQuantity);
+      // Skipping an unusable entry leaves its placeholder unmatched, which
+      // unmatchedPlaceholder() then reports.
+      if (!baseQuantity || !instruction.includes(placeholder)) continue;
+      scalableQuantities.push({
+        placeholder,
+        baseQuantity,
+        unit: typeof entry.unit === 'string' ? entry.unit : '',
+      });
     }
-    out.push({
-      id: newId(),
-      order: order++,
-      instruction,
-      scalableQuantities,
-    });
+    return { id: newId(), order, instruction, scalableQuantities };
+  });
+}
+
+/** Names the first step whose text has a placeholder with no amount behind it. */
+export function unmatchedPlaceholder(steps: Step[]): string | null {
+  for (const step of steps) {
+    const known = step.scalableQuantities.map((entry) => entry.placeholder);
+    const missing = step.instruction.match(PLACEHOLDER_RE)?.find((p) => !known.includes(p));
+    if (missing) {
+      return `Step ${step.order + 1} uses ${missing}, but its scalableQuantities has no ${missing} with a baseQuantity above 0.`;
+    }
   }
-  return out;
+  return null;
 }
 
 function countWords(text: string): number {
@@ -244,25 +223,38 @@ function countWords(text: string): number {
     .filter(Boolean).length;
 }
 
+const METHOD_HEADING_RE =
+  /^(?:method|instructions|directions|steps|preparation|how to make(?: it)?)\s*:?$/i;
+const METHOD_END_RE =
+  /^(?:notes|tips|nutrition(?: facts| information)?|ingredients|to serve|comments|reviews)\s*(?::.*)?$/i;
+
 export function analyzeSourceMethod(content: string): {
   hasSubstantialMethod: boolean;
   numberedStepCount: number;
-  methodWordCount: number;
 } {
-  const normalized = content.replace(/\r\n/g, '\n');
-  const methodSection =
-    normalized.match(
-      /(?:^|\n)\s*(?:method|instructions|directions|steps)\s*:?\s*\n([\s\S]*?)(?=\n\s*(?:notes|tips|nutrition|ingredients|to serve)\s*:|\s*$)/i
-    )?.[1] ?? normalized;
-  const numberedStepCount = (
-    methodSection.match(/(?:^|\n)\s*\d+[\.\):\-]\s+\S/g) ?? []
-  ).length;
-  const methodWordCount = countWords(methodSection);
+  // A page often repeats these headings as jump links, so take the longest section.
+  const sections: string[] = [];
+  let current: string[] | null = null;
+  for (const line of content.split(/\r?\n/)) {
+    const label = line.trim();
+    if (METHOD_HEADING_RE.test(label) || METHOD_END_RE.test(label)) {
+      if (current) sections.push(current.join('\n'));
+      current = METHOD_HEADING_RE.test(label) ? [] : null;
+    } else {
+      current?.push(line);
+    }
+  }
+  if (current) sections.push(current.join('\n'));
+  const longest = sections.reduce((a, b) => (countWords(b) > countWords(a) ? b : a), '');
+  const method = longest.trim() ? longest : content;
+
+  const numberedStepCount = (method.match(/(?:^|\n)\s*\d+[.):-]\s+\S/g) ?? []).length;
+  const wordCount = countWords(method);
   const hasSubstantialMethod =
     numberedStepCount >= 2 ||
-    (numberedStepCount >= 1 && methodWordCount >= 25) ||
-    methodWordCount >= 50;
-  return { hasSubstantialMethod, numberedStepCount, methodWordCount };
+    (numberedStepCount >= 1 && wordCount >= 25) ||
+    wordCount >= 50;
+  return { hasSubstantialMethod, numberedStepCount };
 }
 
 function isVagueMethodStep(step: string): boolean {
@@ -324,17 +316,24 @@ export function stepsAreDetailedEnough(
   return concreteCount >= Math.max(1, Math.ceil(instructions.length * 0.34));
 }
 
-export function parseRecipeJson(text: string): Omit<Recipe, 'cookLogs'> | null {
+/** Throws an error that says what is wrong with the reply, worded for the model. */
+export function parseRecipeJson(text: string): Omit<Recipe, 'cookLogs'> {
   let data: unknown;
   try {
     data = JSON.parse(text);
   } catch {
-    return null;
+    throw new Error('The reply was not valid JSON.');
   }
-  if (!isRecord(data)) return null;
-  const title = typeof data.title === 'string' ? data.title : null;
-  const baseServings = Number(data.baseServings);
-  if (!title || !Number.isFinite(baseServings) || baseServings <= 0) return null;
+  if (!isRecord(data)) throw new Error('The reply was not a JSON object.');
+  const title = typeof data.title === 'string' ? data.title.trim() : '';
+  if (!title) throw new Error('"title" is missing.');
+  // "Serves 4-6" and "4 servings" both read as 4.
+  const baseServings = parseQuantityValue(
+    typeof data.baseServings === 'string'
+      ? data.baseServings.replace(/^\D+/, '')
+      : data.baseServings
+  );
+  if (!baseServings) throw new Error('"baseServings" must be a number above 0.');
   const cuisine =
     data.cuisine === null || data.cuisine === undefined
       ? undefined
@@ -344,14 +343,12 @@ export function parseRecipeJson(text: string): Omit<Recipe, 'cookLogs'> | null {
     : [];
   const ingredients = parseIngredients(data.ingredients);
   const steps = parseSteps(data.steps);
-  if (!ingredients || !steps) return null;
   const now = new Date().toISOString();
   return {
     id: newId(),
     title,
     sourceUrl: '',
     sourceType: 'manual',
-    mainImageUri: undefined,
     baseServings,
     isFavorite: false,
     wantToCook: true,
@@ -374,60 +371,68 @@ export async function extractRecipeFromText(
     content: string;
   }
 ): Promise<Omit<Recipe, 'cookLogs'>> {
-  const baseUser = `Source type: ${payload.sourceType}
+  const content = payload.content.slice(0, MAX_SOURCE_CHARS);
+  const { hasSubstantialMethod } = analyzeSourceMethod(content);
+  const request: LlmMessage[] = [
+    { role: 'system', content: SYSTEM },
+    {
+      role: 'user',
+      content: `Source type: ${payload.sourceType}
 Source URL (may be empty): ${payload.sourceUrl}
 
 Content:
-${payload.content.slice(0, 24000)}`;
-  const sourceMethod = analyzeSourceMethod(payload.content);
-  let methodFeedback = '';
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const user = methodFeedback
-      ? `${baseUser}
+${content}`,
+    },
+  ];
 
-Additional instruction:
-${methodFeedback}`
-      : baseUser;
-
-    const raw = await llmCompletion(
-      provider,
-      apiKey,
-      [
-        { role: 'system', content: SYSTEM },
-        { role: 'user', content: user },
-      ]
-    );
-
-    const parsed = parseRecipeJson(cleanModelJson(raw));
-    if (!parsed) {
-      if (attempt === 2) {
-        throw new Error('Could not parse recipe JSON from model output');
-      }
-      methodFeedback =
-        'Return valid JSON only and ensure method steps are fully detailed and specific.';
-      continue;
+  let messages = request;
+  let failure = '';
+  // Good enough to review in the form if no attempt turns out better.
+  let fallback: Omit<Recipe, 'cookLogs'> | null = null;
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+    let raw: string;
+    try {
+      raw = await llmCompletion(provider, apiKey, messages);
+    } catch (error) {
+      if (fallback) break;
+      throw error;
     }
-    if (
-      !stepsAreDetailedEnough(parsed.steps, {
-        sourceHasSubstantialMethod: sourceMethod.hasSubstantialMethod,
-      })
-    ) {
-      if (attempt === 2) {
-        throw new Error(
-          sourceMethod.hasSubstantialMethod
-            ? 'Could not extract a usable method from this recipe. Check the source text and try again.'
-            : 'Imported method is too brief. Add numbered steps with timing, heat, and doneness cues, then try again.'
-        );
+
+    let problem: string;
+    try {
+      const recipe = {
+        ...parseRecipeJson(cleanModelJson(raw)),
+        sourceUrl: payload.sourceUrl,
+        sourceType: payload.sourceType,
+      };
+      if (
+        !stepsAreDetailedEnough(recipe.steps, {
+          sourceHasSubstantialMethod: hasSubstantialMethod,
+        })
+      ) {
+        failure =
+          'Could not find a usable method in this recipe. Check the source, or enter the recipe manually.';
+        problem =
+          'The method is too brief. Add the sequence, timing, heat and doneness cues given in the content above. Do not add any that are not there.';
+        // A source that is itself brief can only give a brief method.
+        if (!hasSubstantialMethod && recipe.steps.length > 0) fallback ??= recipe;
+      } else {
+        const unmatched = unmatchedPlaceholder(recipe.steps);
+        if (!unmatched) return recipe;
+        problem = unmatched;
+        fallback = recipe;
       }
-      methodFeedback =
-        'The method was too brief. Rewrite steps with concrete detail: include timing, heat/temperature, sequence, and doneness cues for each major action.';
-      continue;
+    } catch (error) {
+      failure =
+        'Could not read a recipe from this. Check that the page or text contains one, then try again.';
+      problem = error instanceof Error ? error.message : 'The reply could not be read.';
     }
-    return {
-      ...parsed,
-      sourceUrl: payload.sourceUrl,
-      sourceType: payload.sourceType,
-    };
+    messages = [
+      ...request,
+      { role: 'assistant', content: raw },
+      { role: 'user', content: `${problem}\nReturn the whole corrected recipe as JSON only.` },
+    ];
   }
-  throw new Error('Could not extract recipe method details');
+  if (fallback) return fallback;
+  throw new Error(failure);
 }

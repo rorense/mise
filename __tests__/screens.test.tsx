@@ -242,7 +242,7 @@ describe('recipe versions screen', () => {
     expect(body).toContain('Before AI tweak');
   });
 
-  it('restores a version and navigates to the recipe', async () => {
+  it('restores a version and goes back to the recipe', async () => {
     const tree = await renderScreen(<VersionsScreen />);
 
     await act(async () => {
@@ -253,6 +253,7 @@ describe('recipe versions screen', () => {
     });
 
     expect(restoreRecipeVersion).toHaveBeenCalledWith('v1');
-    expect(mockRouter.replace).toHaveBeenCalledWith('/recipe/recipe-1');
+    expect(mockRouter.back).toHaveBeenCalledTimes(1);
+    expect(mockRouter.replace).not.toHaveBeenCalled();
   });
 });

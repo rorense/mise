@@ -190,25 +190,12 @@ export function formatIngredientAmount(
   return formatQuantity(quantity, ingredient.unit);
 }
 
-function looksLikeTitleCaseHeading(name: string): boolean {
-  const words = name.split(/\s+/).filter(Boolean);
-  if (words.length < 2) return false;
-  let uppercaseWordCount = 0;
-  for (const word of words) {
-    const lettersOnly = word.replace(/[^A-Za-z]/g, '');
-    if (!lettersOnly) continue;
-    const startsUppercase = /^[A-Z]/.test(lettersOnly);
-    if (startsUppercase) uppercaseWordCount += 1;
-  }
-  return uppercaseWordCount >= 2;
-}
-
 /**
  * Signals that only a heading would carry: a trailing colon or dash, a leading
  * "For …", or step/part numbering. Deliberately excludes title case, which any
  * ordinary ingredient can have.
  */
-function isStrongSectionHeadingLabel(name: string): boolean {
+export function isSectionHeadingLabel(name: string): boolean {
   const trimmed = name.trim();
   if (!trimmed) return false;
   if (/to taste/i.test(trimmed)) return false;
@@ -219,18 +206,6 @@ function isStrongSectionHeadingLabel(name: string): boolean {
   return false;
 }
 
-/**
- * Used at import time, where the model has also told us the row is a heading
- * and title case is a useful extra hint. Not safe to use on its own for display
- * — see isIngredientSectionHeading.
- */
-export function isLikelySectionHeadingLabel(name: string): boolean {
-  if (isStrongSectionHeadingLabel(name)) return true;
-  const trimmed = name.trim();
-  if (!trimmed || /to taste/i.test(trimmed)) return false;
-  return looksLikeTitleCaseHeading(trimmed);
-}
-
 export function isIngredientSectionHeading(ingredient: Ingredient): boolean {
   if (ingredient.isSectionHeading === true) return true;
   const name = ingredient.name.trim();
@@ -238,12 +213,10 @@ export function isIngredientSectionHeading(ingredient: Ingredient): boolean {
   if (ingredient.amountMode !== 'exact') return false;
   if (ingredient.quantity > 0) return false;
   if (ingredient.unit) return false;
-  // Only strong signals here. Inferring from title case alone silently hid
-  // real ingredients — "Olive Oil" with no amount rendered as a header.
-  return isStrongSectionHeadingLabel(name);
+  return isSectionHeadingLabel(name);
 }
 
-function normalizeSectionTitle(raw: string): string {
+export function normalizeSectionTitle(raw: string): string {
   return raw.replace(/[:\-–—]\s*$/, '').trim();
 }
 

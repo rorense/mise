@@ -60,7 +60,8 @@ export default function RecipeVersionsScreen() {
               const ok = await restoreRecipeVersion(version.id);
               setBusyVersionId(null);
               if (ok) {
-                router.replace(`/recipe/${version.recipeId}`);
+                if (router.canGoBack()) router.back();
+                else router.replace(`/recipe/${version.recipeId}`);
               } else {
                 setDialog({
                   title: 'Restore failed',
