@@ -40,9 +40,10 @@ jest.mock('@/data/recipes', () => ({
   enqueueCookLogAdjustmentTask: jest.fn(async () => undefined),
   getRecipeAdjustmentById: jest.fn(),
   getRecipeById: jest.fn(),
-  getRecipeServingsOverride: jest.fn(async () => null),
+  getRecipeServingsOverride: jest.fn(async () => undefined),
   ignoreRecipeAdjustment: jest.fn(async () => undefined),
   listPendingRecipeAdjustments: jest.fn(async () => []),
+  setRecipeServingsOverride: jest.fn(async () => undefined),
 }));
 const mocked = jest.mocked(data);
 
@@ -177,6 +178,23 @@ describe('logging a cook', () => {
     expect(shows('Could not log cook')).toBe(true);
     expect(noteField()).toBe('too salty');
     expect(mocked.enqueueCookLogAdjustmentTask).not.toHaveBeenCalled();
+  });
+});
+
+describe('servings', () => {
+  it('goes past twelve', async () => {
+    mocked.getRecipeServingsOverride.mockResolvedValueOnce(12);
+    await render(<RecipeScreen />);
+    await press('More servings');
+    expect(mocked.setRecipeServingsOverride).toHaveBeenCalledWith('r1', 13);
+  });
+
+  it('opens a recipe for 2.5 at 2.5', async () => {
+    mocked.getRecipeById.mockResolvedValue({ ...RECIPE, baseServings: 2.5 });
+    await render(<RecipeScreen />);
+    expect(
+      tree.root.findAll((node) => node.props.accessibilityLabel === 'Servings 2.5').length
+    ).toBeGreaterThan(0);
   });
 });
 

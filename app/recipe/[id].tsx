@@ -36,8 +36,8 @@ import {
   ingredientShowsAdjustToTasteHint,
   renderStepInstruction,
   splitIngredientSections,
+  stepServings,
 } from '@/domain/scaling';
-import { normalizeServings } from '@/domain/slider';
 import { drainOfflineAiQueue } from '@/lib/ai/offlineQueue';
 import { describeAiUnavailable, getAiCredentials } from '@/lib/aiConfig';
 import { newId } from '@/lib/id';
@@ -142,17 +142,12 @@ export default function RecipeDetailScreen() {
     const r = await getRecipeById(String(id));
     if (seq !== loadSeqRef.current) return;
     if (r) {
-      const maxServings = Math.max(12, Math.round(r.baseServings));
       const [savedServings, pending] = await Promise.all([
         getRecipeServingsOverride(r.id),
         listPendingRecipeAdjustments(r.id),
       ]);
       if (seq !== loadSeqRef.current) return;
-      const nextServings = normalizeServings(
-        typeof savedServings === 'number' ? savedServings : r.baseServings,
-        maxServings
-      );
-      setServings(nextServings);
+      setServings(savedServings ?? r.baseServings);
       setPendingAdjustments(pending);
       setRecipe(r);
     } else {
@@ -216,7 +211,6 @@ export default function RecipeDetailScreen() {
 
   const hero =
     recipe.mainImageUri ?? recipe.cookLogs.find((l) => l.photoUri)?.photoUri;
-  const sliderMax = Math.max(12, Math.round(recipe.baseServings));
   const ingredientSections = splitIngredientSections(recipe.ingredients);
 
   const shareRecipe = async () => {
@@ -533,9 +527,8 @@ export default function RecipeDetailScreen() {
   const canCook = sortedSteps.length > 0 && visibleSection !== 'journal';
   const dockHeight = canCook ? DOCK_HEIGHT : 0;
 
-  const changeServings = (delta: number) => {
-    const next = normalizeServings(servings + delta, sliderMax);
-    if (next === servings) return;
+  const changeServings = (direction: 1 | -1) => {
+    const next = stepServings(servings, direction, recipe.baseServings);
     setServings(next);
     void setRecipeServingsOverride(recipe.id, next);
   };
@@ -795,7 +788,6 @@ export default function RecipeDetailScreen() {
                 icon="add"
                 accessibilityLabel="More servings"
                 size={control.md}
-                disabled={servings >= sliderMax}
                 onPress={() => changeServings(1)}
               />
             </View>

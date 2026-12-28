@@ -42,6 +42,20 @@ describe('isIngredientSectionHeading', () => {
     );
   });
 
+  it.each(['1)Dough', '1. Broth Base', '1.Dough', '1 - Dough', '2: Filling'])(
+    'treats the numbered label %s as a heading',
+    (name) => {
+      expect(isIngredientSectionHeading(ingredient({ name }))).toBe(true);
+    }
+  );
+
+  it.each(['2-3 bay leaves', '2 - 3 bay leaves', '1-inch piece ginger', '1.5 onions'])(
+    'does not mistake %s for a heading',
+    (name) => {
+      expect(isIngredientSectionHeading(ingredient({ name }))).toBe(false);
+    }
+  );
+
   it('does not hide a title-case ingredient that simply has no amount', () => {
     // Regression: this used to render as a section header, silently dropping
     // the ingredient from the list.

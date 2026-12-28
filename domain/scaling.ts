@@ -1,4 +1,4 @@
-import type { Ingredient, Step } from '@/types/recipe';
+import type { Ingredient, ScalableQuantity, Step } from '@/types/recipe';
 
 const COUNTABLE_UNITS = new Set(
   [
@@ -27,6 +27,11 @@ const UNIT_ALIASES: Record<string, string[]> = {
   cup: ['cup', 'cups'],
   x: ['x'],
 };
+
+/** Counted rather than measured: eggs, cloves, or half an onion. */
+function isCounted(unit: string | null): boolean {
+  return COUNTABLE_UNITS.has(unit?.trim().toLowerCase() ?? '');
+}
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -79,10 +84,21 @@ function toKitchenFraction(quantity: number): string {
     nextWhole += 1;
     numerator = 0;
   }
-  if (numerator === 0) return `${sign}${nextWhole}`;
+  if (numerator === 0) {
+    // Not "0", which says to leave it out, nor "1/8", which can be far too much.
+    return nextWhole === 0 ? 'under 1/8' : `${sign}${nextWhole}`;
+  }
 
   if (nextWhole === 0) return `${sign}${numerator}/${denominator}`;
   return `${sign}${nextWhole} ${numerator}/${denominator}`;
+}
+
+/** Whether a fraction says the amount exactly, give or take two-decimal storage. */
+function isKitchenFraction(quantity: number): boolean {
+  return KITCHEN_FRACTION_DENOMINATORS.some(
+    (denominator) =>
+      Math.abs(quantity - Math.round(quantity * denominator) / denominator) < 0.006
+  );
 }
 
 /**
@@ -102,17 +118,27 @@ function beginsWithUnit(text: string, unit: string): boolean {
   );
 }
 
+/**
+ * An import can leave the unit out of the list although the sentence has it:
+ * "Add {{qty_1}} cup milk". Without this the cup would be rounded like an egg.
+ */
+function unitInText(text: string): string {
+  return [...Object.keys(UNIT_ALIASES), 'pinch', 'cm'].find((u) => beginsWithUnit(text, u)) ?? '';
+}
+
 function substitutePlaceholder(
   instruction: string,
-  placeholder: string,
-  quantity: number,
-  unit: string
+  { placeholder, baseQuantity, unit: listedUnit }: ScalableQuantity,
+  baseServings: number,
+  currentServings: number
 ): string {
   const segments = instruction.split(placeholder);
   if (segments.length === 1) return instruction;
   let out = segments[0];
   for (let i = 1; i < segments.length; i += 1) {
     const following = segments[i];
+    const unit = listedUnit || unitInText(following);
+    const quantity = scaleAmount(baseQuantity, unit, baseServings, currentServings);
     const rendered = beginsWithUnit(following, unit)
       ? formatQuantityValue(quantity, unit)
       : formatQuantity(quantity, unit || null);
@@ -136,8 +162,39 @@ export function scaleQuantity(
   baseServings: number,
   currentServings: number
 ): number {
-  if (baseServings <= 0) return baseQty;
+  if (baseServings <= 0 || currentServings === baseServings) return baseQty;
   return (baseQty / baseServings) * currentServings;
+}
+
+/**
+ * Scales an amount. Counted items are rounded to whole ones, so 3 eggs for 4
+ * become 5 for 6. Below one they go to a half, never to none. At the recipe's own
+ * servings every amount stays as written.
+ */
+function scaleAmount(
+  baseQty: number,
+  unit: string | null,
+  baseServings: number,
+  currentServings: number
+): number {
+  const scaled = scaleQuantity(baseQty, baseServings, currentServings);
+  if (!isCounted(unit) || currentServings === baseServings || baseQty <= 0) return scaled;
+  return scaled < 1 ? Math.max(0.5, Math.round(scaled * 2) / 2) : Math.round(scaled);
+}
+
+/**
+ * The next whole number of servings up or down, stopping at the recipe's own
+ * number on the way: from 2, a recipe for 2.5 goes to 2.5 and then to 3.
+ */
+export function stepServings(
+  current: number,
+  direction: 1 | -1,
+  baseServings: number
+): number {
+  const next =
+    direction === 1 ? Math.floor(current) + 1 : Math.max(1, Math.ceil(current) - 1);
+  const passesBase = (baseServings - current) * (baseServings - next) < 0;
+  return passesBase ? baseServings : next;
 }
 
 export function scaleForIngredient(
@@ -147,22 +204,16 @@ export function scaleForIngredient(
 ): number {
   if (ingredient.amountMode === 'to_taste') return 0;
   if (!ingredient.scalable) return ingredient.quantity;
-  let q = scaleQuantity(ingredient.quantity, baseServings, currentServings);
-  // A missing unit normalises to '', which is itself a countable unit — so the
-  // unitless cases (eggs, cloves) are already covered by this one check.
-  const u = ingredient.unit?.toLowerCase() ?? '';
-  if (COUNTABLE_UNITS.has(u)) {
-    q = Math.max(0, Math.round(q));
-  }
-  return q;
+  return scaleAmount(ingredient.quantity, ingredient.unit, baseServings, currentServings);
 }
 
 /** The number on its own, rounded the way its unit calls for. */
 function formatQuantityValue(quantity: number, unit: string | null): string {
   const canonicalUnit = normalizeUnit(unit);
-  return canonicalUnit && FRACTIONAL_DISPLAY_UNITS.has(canonicalUnit)
-    ? toKitchenFraction(quantity)
-    : formatNumericQuantity(quantity);
+  const useFraction =
+    (canonicalUnit && FRACTIONAL_DISPLAY_UNITS.has(canonicalUnit)) ||
+    (isCounted(unit) && isKitchenFraction(quantity));
+  return useFraction ? toKitchenFraction(quantity) : formatNumericQuantity(quantity);
 }
 
 export function formatQuantity(
@@ -199,7 +250,8 @@ export function isSectionHeadingLabel(name: string): boolean {
   const trimmed = name.trim();
   if (!trimmed) return false;
   if (/to taste/i.test(trimmed)) return false;
-  if (/^\d+\s*[).:-]/.test(trimmed)) return true;
+  // Numbering such as "1) Dough" or "1 - Dough", not "2-3 bay leaves" or "1-inch".
+  if (/^\d+\s*(?:[):]|\.(?!\d)|-\s+(?!\d))/.test(trimmed)) return true;
   if (/^(step|part|section)\s*\d+\b/i.test(trimmed)) return true;
   if (/[:\-–—]\s*$/.test(trimmed)) return true;
   if (/^for\b/i.test(trimmed)) return true;
@@ -220,6 +272,10 @@ export function normalizeSectionTitle(raw: string): string {
   return raw.replace(/[:\-–—]\s*$/, '').trim();
 }
 
+export function isSameSectionTitle(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase();
+}
+
 export function splitIngredientSections(ingredients: Ingredient[]): {
   title: string | null;
   ingredients: Ingredient[];
@@ -231,17 +287,21 @@ export function splitIngredientSections(ingredients: Ingredient[]): {
 
   for (const ingredient of sorted) {
     if (isIngredientSectionHeading(ingredient)) {
+      const title = normalizeSectionTitle(ingredient.name);
       if (currentIngredients.length > 0) {
         sections.push({ title: pendingTitle, ingredients: currentIngredients });
         currentIngredients = [];
+      } else if (pendingTitle && !isSameSectionTitle(pendingTitle, title)) {
+        // Older imports can hold the same heading twice in a row; show it once.
+        sections.push({ title: pendingTitle, ingredients: [] });
       }
-      pendingTitle = normalizeSectionTitle(ingredient.name);
+      pendingTitle = title;
       continue;
     }
     currentIngredients.push(ingredient);
   }
 
-  if (currentIngredients.length > 0 || sections.length === 0) {
+  if (currentIngredients.length > 0 || pendingTitle || sections.length === 0) {
     sections.push({ title: pendingTitle, ingredients: currentIngredients });
   }
 
@@ -259,8 +319,7 @@ export function renderStepInstruction(
 ): string {
   let text = step.instruction;
   for (const sq of step.scalableQuantities) {
-    const scaled = scaleQuantity(sq.baseQuantity, baseServings, currentServings);
-    text = substitutePlaceholder(text, sq.placeholder, scaled, sq.unit);
+    text = substitutePlaceholder(text, sq, baseServings, currentServings);
   }
   // A placeholder with no matching entry — from a hand-edited step, or a model
   // response that lost one — would otherwise render as raw {{qty_1}} text.

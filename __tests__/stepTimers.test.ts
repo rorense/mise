@@ -12,6 +12,22 @@ describe('extractStepTimerPresets', () => {
     expect(presets.map((p) => p.label)).toEqual(['1h', '30m', '45s']);
   });
 
+  it.each([
+    ['Bake for 1.5 hours.', ['1h 30m']],
+    ['Rest .5 hours.', ['30m']],
+    ['Rest 1/2 hour.', ['30m']],
+    ['Prove for 1½ hours.', ['1h 30m']],
+    ['Prove for 1 and 1/2 hours.', ['1h 30m']],
+    ['Boil for 2.5 min.', ['2m 30s']],
+    ['Simmer 10-15 min.', ['15m']],
+    ['Simmer 10–15 min.', ['15m']],
+    ['Braise 2 to 2 1/2 hours.', ['2h 30m']],
+    ['Cook for 90 minutes at 180 °C.', ['90m']],
+    ['Wait 1/0 hours or 0 min.', []],
+  ])('reads "%s"', (text, labels) => {
+    expect(extractStepTimerPresets(text).map((p) => p.label)).toEqual(labels);
+  });
+
   it('deduplicates equal durations and limits to 3', () => {
     const presets = extractStepTimerPresets(
       'Cook 10 min, rest 10 mins, then steam 5 min, hold 2 min, finish 1 min.'

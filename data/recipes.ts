@@ -2,6 +2,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { getDatabase } from '@/db/client';
 import { canApplySuggestion } from '@/domain/adjustments';
 import { newId } from '@/lib/id';
+import { findDurations } from '@/lib/stepTimers';
 import type {
   CookLog,
   Ingredient,
@@ -505,29 +506,15 @@ export function parseSearchQuery(query: string): ParsedSearchQuery {
   return parsed;
 }
 
+/** A range counts as its middle. Seconds are too short to matter here. */
 export function estimateStepMinutes(instruction: string): number {
-  let total = 0;
-  let lower = instruction.toLowerCase();
-  const rangePattern = /(\d+)\s*-\s*(\d+)\s*(m|min|mins|minute|minutes)\b/g;
-  for (const match of lower.matchAll(rangePattern)) {
-    const start = Number(match[1]);
-    const end = Number(match[2]);
-    if (Number.isFinite(start) && Number.isFinite(end)) {
-      total += Math.round((start + end) / 2);
-    }
-  }
-  lower = lower.replace(rangePattern, ' ');
-  for (const match of lower.matchAll(/(\d+)\s*(h|hr|hrs|hour|hours|m|min|mins|minute|minutes)\b/g)) {
-    const value = Number(match[1]);
-    const unit = match[2];
-    if (!Number.isFinite(value)) continue;
-    if (unit.startsWith('h')) {
-      total += value * 60;
-    } else {
-      total += value;
-    }
-  }
-  return total;
+  return findDurations(instruction)
+    .filter(({ unit }) => unit !== 's')
+    .reduce(
+      (total, { min, max, unit }) =>
+        total + Math.round(((min + max) / 2) * (unit === 'h' ? 60 : 1)),
+      0
+    );
 }
 
 export async function listRecipeCards(

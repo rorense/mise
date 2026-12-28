@@ -31,6 +31,17 @@ describe('estimateStepMinutes', () => {
     expect(total).toBe(105);
   });
 
+  it.each([
+    ['Bake for 1.5 hours.', 90],
+    ['Rest 1/2 hour.', 30],
+    ['Braise 2-3 hours.', 150],
+    ['Simmer 10–15 min.', 13],
+    ['Simmer 10 to 15 minutes.', 13],
+    ['Blend for 45 seconds.', 0],
+  ])('counts "%s" as %d minutes', (text, minutes) => {
+    expect(estimateStepMinutes(text)).toBe(minutes);
+  });
+
   it('uses midpoint for minute ranges', () => {
     const total = estimateStepMinutes('Simmer 10-15 min and cool 5 min.');
     expect(total).toBe(18);

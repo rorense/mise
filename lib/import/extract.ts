@@ -2,7 +2,12 @@ import { isRecord } from '@/lib/guards';
 import { newId } from '@/lib/id';
 import { cleanModelJson, llmCompletion, type LlmMessage } from '@/lib/llm';
 import type { AiProvider } from '@/lib/secrets';
-import { isSectionHeadingLabel, normalizeSectionTitle } from '@/domain/scaling';
+import { parseQuantityValue } from '@/domain/quantity';
+import {
+  isSameSectionTitle,
+  isSectionHeadingLabel,
+  normalizeSectionTitle,
+} from '@/domain/scaling';
 import type { Ingredient, Recipe, SourceType, Step } from '@/types/recipe';
 
 /** Long enough for a recipe page with a story in front; the rest is comments and footer. */
@@ -44,37 +49,6 @@ Steps:
 - Do NOT use placeholders for anything that does not scale: times, temperatures, tin sizes, counts of equipment.
 - If a step has no scalable amount, set scalableQuantities to [].`;
 
-const FRACTION_CHARACTERS: Record<string, string> = {
-  '½': '1/2',
-  '⅓': '1/3',
-  '⅔': '2/3',
-  '¼': '1/4',
-  '¾': '3/4',
-  '⅛': '1/8',
-  '⅜': '3/8',
-  '⅝': '5/8',
-  '⅞': '7/8',
-};
-
-/** Reads the amount a value starts with: 2, "1.5", "1/2 cup", "1 ½ tsp". */
-function parseQuantityValue(raw: unknown): number | null {
-  if (typeof raw === 'number') return Number.isFinite(raw) && raw >= 0 ? raw : null;
-  if (typeof raw !== 'string') return null;
-  const value = raw
-    .replace(/[½⅓⅔¼¾⅛⅜⅝⅞]/g, (character) => ` ${FRACTION_CHARACTERS[character]}`)
-    .replace(/⁄/g, '/')
-    .trim();
-  // Also "1-1/2 cups" and "2 and 1/4 cups".
-  const fraction = value.match(/^(?:(\d+)(?:[\s-]+|\s+and\s+))?(\d+)\s*\/\s*(\d+)/);
-  if (fraction) {
-    const [, whole = '0', numerator, denominator] = fraction;
-    if (Number(denominator) === 0) return null;
-    return Number(whole) + Number(numerator) / Number(denominator);
-  }
-  const decimal = value.match(/^(?:\d+(?:\.\d+)?|\.\d+)/);
-  return decimal ? Number(decimal[0]) : null;
-}
-
 /** An amount the model left in the notes, as in "50 g, softened" or "1 batch of my jam". */
 function amountFromNotes(notes: string): { quantity: number; unit: string | null } | null {
   const match = notes.match(
@@ -84,10 +58,6 @@ function amountFromNotes(notes: string): { quantity: number; unit: string | null
   if (!match || !quantity) return null;
   const unit = match[2].toLowerCase();
   return { quantity, unit: unit.startsWith('batch') ? null : unit };
-}
-
-function isSameTitle(a: string, b: string): boolean {
-  return a.localeCompare(b, undefined, { sensitivity: 'accent' }) === 0;
 }
 
 function sectionOf(row: unknown): string {
@@ -102,7 +72,7 @@ function parseIngredients(raw: unknown): Ingredient[] {
   let activeSection = '';
 
   const openSection = (title: string) => {
-    if (isSameTitle(title, activeSection)) return;
+    if (isSameSectionTitle(title, activeSection)) return;
     activeSection = title;
     out.push({
       id: newId(),
@@ -148,7 +118,7 @@ function parseIngredients(raw: unknown): Ingredient[] {
       !unit &&
       row.scalable === false &&
       row.amountMode !== 'to_taste' &&
-      (isSectionHeadingLabel(name) || isSameTitle(sectionOf(raw[index + 1]), name));
+      (isSectionHeadingLabel(name) || isSameSectionTitle(sectionOf(raw[index + 1]), name));
     if (isHeading) {
       openSection(normalizeSectionTitle(name));
       return;

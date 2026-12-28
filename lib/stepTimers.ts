@@ -1,35 +1,58 @@
+import { parseQuantityValue, spellOutFractions } from '@/domain/quantity';
+
 export type StepTimerPreset = {
   key: string;
   label: string;
   seconds: number;
 };
 
-export function extractStepTimerPresets(instruction: string): StepTimerPreset[] {
-  const lower = instruction.toLowerCase();
-  const presets: StepTimerPreset[] = [];
-  const seen = new Set<number>();
-  for (const match of lower.matchAll(/(\d+)\s*(h|hr|hrs|hour|hours|m|min|mins|minute|minutes|s|sec|secs|second|seconds)\b/g)) {
-    const raw = Number(match[1]);
-    const unit = match[2];
-    if (!Number.isFinite(raw) || raw <= 0) continue;
-    const seconds = unit.startsWith('h')
-      ? raw * 3600
-      : unit.startsWith('m')
-        ? raw * 60
-        : raw;
-    if (seen.has(seconds)) continue;
-    seen.add(seconds);
-    presets.push({
-      key: `${seconds}-${presets.length}`,
-      label: unit.startsWith('h')
-        ? `${raw}h`
-        : unit.startsWith('m')
-          ? `${raw}m`
-          : `${raw}s`,
-      seconds,
-    });
+export type StepDuration = {
+  /** Equal to `max` unless the text gives a range, such as "10-15 min". */
+  min: number;
+  max: number;
+  unit: 'h' | 'm' | 's';
+};
+
+const SECONDS_PER_UNIT = { h: 3600, m: 60, s: 1 };
+
+// 10, 1.5, .5, 1/2, 1 1/2 and "1 and 1/2".
+const AMOUNT = String.raw`(?:\d+(?:\.\d+|\/\d+|(?:\s+|-|\s+and\s+)\d+\/\d+)?|\.\d+)`;
+const DURATION_RE = new RegExp(
+  String.raw`(${AMOUNT})(?:\s*(?:[-–—]|to)\s*(${AMOUNT}))?\s*(h|hrs?|hours?|m|mins?|minutes?|s|secs?|seconds?)\b`,
+  'g'
+);
+
+/** Every length of time a step mentions, in its own unit. */
+export function findDurations(instruction: string): StepDuration[] {
+  const durations: StepDuration[] = [];
+  for (const match of spellOutFractions(instruction.toLowerCase()).matchAll(DURATION_RE)) {
+    const max = parseQuantityValue(match[2] ?? match[1]);
+    const min = parseQuantityValue(match[1]);
+    if (!min || !max) continue;
+    durations.push({ min, max, unit: match[3][0] as StepDuration['unit'] });
   }
-  return presets.slice(0, 3);
+  return durations;
+}
+
+/** "45s", "90m", or "1h 30m" when the text says 1.5 hours. */
+function timerLabel(amount: number, unit: StepDuration['unit']): string {
+  const whole = Math.floor(amount);
+  const rest = Math.round((amount - whole) * 60);
+  if (unit === 's' || rest === 0) return `${Math.round(amount)}${unit}`;
+  const restLabel = `${rest}${unit === 'h' ? 'm' : 's'}`;
+  return whole > 0 ? `${whole}${unit} ${restLabel}` : restLabel;
+}
+
+/** A range starts its timer at the longer time. */
+export function extractStepTimerPresets(instruction: string): StepTimerPreset[] {
+  const presets = new Map<number, StepTimerPreset>();
+  for (const { max, unit } of findDurations(instruction)) {
+    const seconds = Math.round(max * SECONDS_PER_UNIT[unit]);
+    if (seconds > 0 && !presets.has(seconds)) {
+      presets.set(seconds, { key: String(seconds), label: timerLabel(max, unit), seconds });
+    }
+  }
+  return [...presets.values()].slice(0, 3);
 }
 
 export function formatTimerRemaining(totalSeconds: number): string {
