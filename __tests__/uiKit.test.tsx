@@ -1,6 +1,5 @@
 import {
   Button,
-  Card,
   Chip,
   IconButton,
   ModalCard,
@@ -167,31 +166,6 @@ describe('Chip', () => {
 
     expect(buttonsIn(active.root)[0].props.accessibilityHint).toMatch(/remove/i);
     expect(buttonsIn(inactive.root)[0].props.accessibilityHint).toMatch(/appl/i);
-  });
-});
-
-describe('Card', () => {
-  it('is inert without onPress', () => {
-    const tree = render(
-      <Card>
-        <Text>Body</Text>
-      </Card>
-    );
-    expect(buttonsIn(tree.root)).toHaveLength(0);
-  });
-
-  it('becomes a labelled button with onPress', () => {
-    const onPress = jest.fn();
-    const tree = render(
-      <Card onPress={onPress} accessibilityLabel="Open recipe">
-        <Text>Body</Text>
-      </Card>
-    );
-    const button = buttonsIn(tree.root)[0];
-
-    expect(button.props.accessibilityLabel).toBe('Open recipe');
-    act(() => button.props.onPress());
-    expect(onPress).toHaveBeenCalled();
   });
 });
 

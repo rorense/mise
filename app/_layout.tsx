@@ -12,16 +12,11 @@ import {
   Archivo_700Bold,
 } from '@expo-google-fonts/archivo';
 import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
-import {
-  DarkTheme as NavigationDarkTheme,
-  DefaultTheme as NavigationDefaultTheme,
-  ThemeProvider as NavigationThemeProvider,
-} from '@react-navigation/native';
 import { useFonts } from 'expo-font';
 import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, Image, Text, View, useColorScheme } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
@@ -29,20 +24,6 @@ SplashScreen.preventAutoHideAsync();
 
 function ThemedStack() {
   const { resolved, colors } = useTheme();
-  const navigationTheme = useMemo(
-    () => ({
-      ...(resolved === 'dark' ? NavigationDarkTheme : NavigationDefaultTheme),
-      colors: {
-        ...(resolved === 'dark' ? NavigationDarkTheme.colors : NavigationDefaultTheme.colors),
-        primary: colors.primary,
-        background: colors.background,
-        card: colors.surface,
-        text: colors.textPrimary,
-        border: colors.border,
-      },
-    }),
-    [resolved, colors]
-  );
 
   return (
     <>
@@ -51,19 +32,17 @@ function ThemedStack() {
         translucent={false}
         backgroundColor={colors.background}
       />
-      <NavigationThemeProvider value={navigationTheme}>
-        <Stack
-          screenOptions={{
-            headerShown: false,
-            headerStyle: { backgroundColor: colors.surface },
-            headerTintColor: colors.textPrimary,
-            headerTitleStyle: { fontFamily: fontFamily.sansSemiBold },
-            contentStyle: { backgroundColor: colors.background },
-          }}
-        >
-          <Stack.Screen name="index" />
-        </Stack>
-      </NavigationThemeProvider>
+      <Stack
+        screenOptions={{
+          headerShown: false,
+          headerStyle: { backgroundColor: colors.surface },
+          headerTintColor: colors.textPrimary,
+          headerTitleStyle: { fontFamily: fontFamily.sansSemiBold },
+          contentStyle: { backgroundColor: colors.background },
+        }}
+      >
+        <Stack.Screen name="index" />
+      </Stack>
     </>
   );
 }

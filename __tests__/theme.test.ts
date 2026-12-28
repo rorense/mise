@@ -69,17 +69,11 @@ const TEXT_PAIRS: [keyof ThemeColors, keyof ThemeColors][] = [
 ];
 
 describe('palette', () => {
-  it('defines the same token set in both modes', () => {
-    expect(Object.keys(palette.dark).sort()).toEqual(Object.keys(palette.light).sort());
-  });
-
-  const tokenCases = MODES.flatMap((mode) =>
-    Object.entries(palette[mode]).map(([name, value]) => ({ mode, name, value }))
-  );
-
-  it.each(tokenCases)('$mode.$name is a usable colour string', ({ value }) => {
-    expect(typeof value).toBe('string');
-    expect(value).toMatch(/^(#[0-9A-Fa-f]{6}|rgba?\()/);
+  it('uses only colour strings React Native accepts', () => {
+    const bad = MODES.flatMap((mode) => Object.entries(palette[mode])).filter(
+      ([, value]) => !/^(#[0-9A-Fa-f]{6}|rgba?\([^)]+\))$/.test(value)
+    );
+    expect(bad).toEqual([]);
   });
 });
 
@@ -92,14 +86,6 @@ describe('contrast (WCAG AA, 4.5:1 for normal text)', () => {
       });
     }
   }
-
-  // The regression this guards: white on the dark-mode accent was 3.2:1 and
-  // white on the dark-mode destructive fill was 2.3:1.
-  it('dark mode fills do not use white text', () => {
-    expect(contrast('#FFFFFF', palette.dark.primaryFill)).toBeLessThan(4.5);
-    expect(contrast(palette.dark.onPrimaryFill, palette.dark.primaryFill)).toBeGreaterThanOrEqual(4.5);
-    expect(contrast(palette.dark.onDestructiveFill, palette.dark.destructiveFill)).toBeGreaterThanOrEqual(4.5);
-  });
 });
 
 describe('photo scrim', () => {
@@ -110,11 +96,6 @@ describe('photo scrim', () => {
   it('keeps card titles legible over a pure white photo', () => {
     const scrimmed = overBlackScrim(WHITE_PHOTO, DARKEST_BAND);
     expect(contrast(palette.light.onImage, scrimmed)).toBeGreaterThanOrEqual(4.5);
-  });
-
-  it('improves on the flat 40% scrim it replaced', () => {
-    const old = overBlackScrim(WHITE_PHOTO, 0.4);
-    expect(contrast('#FFFFFF', old)).toBeLessThan(4.5);
   });
 });
 

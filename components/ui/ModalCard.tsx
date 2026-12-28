@@ -1,6 +1,6 @@
 import { useTheme } from '@/theme/ThemeContext';
 import { elevation, radius, space } from '@/theme/tokens';
-import { Modal, Pressable, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Modal, Pressable } from 'react-native';
 import { Text } from './Text';
 
 export type ModalCardProps = {
@@ -11,9 +11,6 @@ export type ModalCardProps = {
   title?: string;
   /** Describes the backdrop for a screen reader, e.g. "Close sort menu". */
   dismissLabel?: string;
-  /** Pinned to the bottom of the card, outside the scroll area. */
-  footer?: React.ReactNode;
-  cardStyle?: StyleProp<ViewStyle>;
 };
 
 /**
@@ -26,8 +23,6 @@ export function ModalCard({
   children,
   title,
   dismissLabel = 'Dismiss',
-  footer,
-  cardStyle,
 }: ModalCardProps) {
   const { colors, resolved } = useTheme();
 
@@ -51,19 +46,16 @@ export function ModalCard({
           accessible={false}
           accessibilityViewIsModal
           onPress={() => undefined}
-          style={[
-            {
-              backgroundColor: colors.surface,
-              borderRadius: radius.lg,
-              borderWidth: 1,
-              borderColor: colors.border,
-              padding: space.lg,
-              gap: space.md,
-              maxHeight: '80%',
-              ...elevation(3, resolved),
-            },
-            cardStyle,
-          ]}
+          style={{
+            backgroundColor: colors.surface,
+            borderRadius: radius.lg,
+            borderWidth: 1,
+            borderColor: colors.border,
+            padding: space.lg,
+            gap: space.md,
+            maxHeight: '80%',
+            ...elevation(3, resolved),
+          }}
         >
           {title ? (
             <Text variant="heading" accessibilityRole="header">
@@ -71,7 +63,6 @@ export function ModalCard({
             </Text>
           ) : null}
           {children}
-          {footer ? <View>{footer}</View> : null}
         </Pressable>
       </Pressable>
     </Modal>

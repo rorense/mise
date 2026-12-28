@@ -442,15 +442,6 @@ export default function LibraryScreen() {
         onClose={() => setFilterMenu(false)}
         title="More filters"
         dismissLabel="Close filters"
-        footer={
-          <Button
-            label="Done"
-            variant="ghost"
-            accessibilityLabel="Done, close filters"
-            onPress={() => setFilterMenu(false)}
-            style={{ alignSelf: 'flex-end' }}
-          />
-        }
       >
         <ScrollView showsVerticalScrollIndicator={false}>
           <View
@@ -496,6 +487,13 @@ export default function LibraryScreen() {
             ))}
           </View>
         </ScrollView>
+        <Button
+          label="Done"
+          variant="ghost"
+          accessibilityLabel="Done, close filters"
+          onPress={() => setFilterMenu(false)}
+          style={{ alignSelf: 'flex-end' }}
+        />
       </ModalCard>
     </View>
   );

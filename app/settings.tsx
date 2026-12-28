@@ -416,7 +416,6 @@ export default function SettingsScreen() {
         visible={dialog !== null}
         title={dialog?.title ?? ''}
         message={dialog?.message ?? ''}
-        actions={[{ label: 'OK', variant: 'primary' }]}
         onClose={() => setDialog(null)}
       />
     </Screen>

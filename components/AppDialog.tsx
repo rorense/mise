@@ -12,7 +12,7 @@ type AppDialogProps = {
   visible: boolean;
   title: string;
   message: string;
-  actions: AppDialogAction[];
+  actions?: AppDialogAction[];
   onClose: () => void;
 };
 
@@ -20,7 +20,7 @@ export function AppDialog({
   visible,
   title,
   message,
-  actions,
+  actions = [{ label: 'OK', variant: 'primary' }],
   onClose,
 }: AppDialogProps) {
   return (

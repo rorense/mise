@@ -51,17 +51,6 @@ function normalizeUnit(unit: string | null): string | null {
   return normalizedUnit || null;
 }
 
-function gcd(a: number, b: number): number {
-  let x = Math.abs(a);
-  let y = Math.abs(b);
-  while (y !== 0) {
-    const t = y;
-    y = x % y;
-    x = t;
-  }
-  return x || 1;
-}
-
 function toKitchenFraction(quantity: number): string {
   const sign = quantity < 0 ? '-' : '';
   const abs = Math.abs(quantity);
@@ -84,16 +73,13 @@ function toKitchenFraction(quantity: number): string {
 
   let nextWhole = whole;
   let numerator = bestNumerator;
-  let denominator = bestDenominator;
+  // Ascending denominators with a strict `<` already leave the fraction reduced.
+  const denominator = bestDenominator;
   if (numerator === denominator) {
     nextWhole += 1;
     numerator = 0;
   }
   if (numerator === 0) return `${sign}${nextWhole}`;
-
-  const divisor = gcd(numerator, denominator);
-  numerator /= divisor;
-  denominator /= divisor;
 
   if (nextWhole === 0) return `${sign}${numerator}/${denominator}`;
   return `${sign}${nextWhole} ${numerator}/${denominator}`;

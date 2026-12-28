@@ -107,7 +107,6 @@ export function StepTimerProvider({ children }: { children: React.ReactNode }) {
         visible={doneLabel !== null}
         title="Timer done"
         message={`${doneLabel ?? ''} finished.`}
-        actions={[{ label: 'OK', variant: 'primary' }]}
         onClose={() => setDoneLabel(null)}
       />
     </Ctx.Provider>

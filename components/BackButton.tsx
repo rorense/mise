@@ -11,12 +11,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
  * title.
  */
 export function BackButton({
-  topOffset = 0,
   onPress,
   /** Set when the button sits over a photo rather than the page background. */
   overImage = false,
 }: {
-  topOffset?: number;
   onPress?: () => void;
   overImage?: boolean;
 }) {
@@ -37,7 +35,7 @@ export function BackButton({
       style={{
         position: 'absolute',
         left: space.lg,
-        top: insets.top + space.md + topOffset,
+        top: insets.top + space.md,
         zIndex: 50,
       }}
     >

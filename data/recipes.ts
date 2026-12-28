@@ -194,34 +194,6 @@ function chunk<T>(items: T[], size: number): T[][] {
   return out;
 }
 
-/**
- * Batched counterpart to loadTagsForRecipe. The library list previously ran one
- * tag query per card, so a 200-recipe library cost 201 round trips per render.
- */
-async function loadTagsForRecipes(
-  db: SQLite.SQLiteDatabase,
-  recipeIds: string[]
-): Promise<Map<string, string[]>> {
-  const byRecipe = new Map<string, string[]>();
-  for (const ids of chunk(recipeIds, SQL_PARAM_CHUNK)) {
-    const placeholders = ids.map(() => '?').join(',');
-    const rows = await db.getAllAsync<{ recipe_id: string; name: string }>(
-      `SELECT rt.recipe_id as recipe_id, t.name as name
-       FROM recipe_tags rt
-       JOIN tags t ON t.id = rt.tag_id
-       WHERE rt.recipe_id IN (${placeholders})
-       ORDER BY t.name COLLATE NOCASE`,
-      ids
-    );
-    for (const row of rows) {
-      const existing = byRecipe.get(row.recipe_id);
-      if (existing) existing.push(row.name);
-      else byRecipe.set(row.recipe_id, [row.name]);
-    }
-  }
-  return byRecipe;
-}
-
 /** Step text for many recipes at once, for the `mins<n` search filter. */
 async function loadStepInstructionsForRecipes(
   db: SQLite.SQLiteDatabase,
@@ -573,9 +545,6 @@ export async function listRecipeCards(
       r.cuisine,
       r.is_favorite,
       r.want_to_cook,
-      r.is_archived,
-      r.main_image_uri,
-      r.updated_at,
       COALESCE(
         r.main_image_uri,
         (SELECT photo_uri FROM cook_logs cl WHERE cl.recipe_id = r.id AND cl.photo_uri IS NOT NULL ORDER BY cl.cooked_at DESC, cl.created_at DESC LIMIT 1)
@@ -689,12 +658,8 @@ export async function listRecipeCards(
     cuisine: string | null;
     is_favorite: number;
     want_to_cook: number;
-    is_archived: number;
-    main_image_uri: string | null;
-    updated_at: string;
     hero_uri: string | null;
     cook_count: number;
-    last_cooked_at: string | null;
   }>(sql, params);
 
   let filteredRows = rows;
@@ -725,23 +690,14 @@ export async function listRecipeCards(
     filteredRows = kept;
   }
 
-  const tagsByRecipe = await loadTagsForRecipes(
-    db,
-    filteredRows.map((row) => row.id)
-  );
   return filteredRows.map((row) => ({
     id: row.id,
     title: row.title,
     cuisine: row.cuisine ?? undefined,
     heroUri: row.hero_uri ?? undefined,
-    mainImageUri: row.main_image_uri ?? undefined,
     cookCount: row.cook_count,
     isFavorite: row.is_favorite === 1,
     wantToCook: row.want_to_cook === 1,
-    isArchived: row.is_archived === 1,
-    lastCookedAt: row.last_cooked_at ?? undefined,
-    updatedAt: row.updated_at,
-    tags: tagsByRecipe.get(row.id) ?? [],
   }));
 }
 
@@ -796,15 +752,9 @@ async function ensureTagIds(
 export async function saveRecipe(recipe: Omit<Recipe, 'cookLogs'>): Promise<void> {
   const db = await getDatabase();
   const now = new Date().toISOString();
-  const existing = await db.getFirstAsync<{ id: string }>(
-    'SELECT id FROM recipes WHERE id = ?',
-    [recipe.id]
-  );
   // Read the pre-edit state before the transaction opens, so the snapshot does
   // not read across connections from inside it.
-  const snapshot = existing
-    ? await buildRecipeVersionSnapshot(recipe.id, 'Before edit')
-    : null;
+  const snapshot = await buildRecipeVersionSnapshot(recipe.id, 'Before edit');
 
   await db.withExclusiveTransactionAsync(async (txn) => {
     if (snapshot) {
@@ -1357,38 +1307,16 @@ export async function cleanupUnusedMediaFiles(): Promise<{
 
 export async function getCookLogById(
   id: string
-): Promise<{ log: CookLog; recipeTitle: string; recipeId: string } | null> {
+): Promise<{ log: CookLog; recipeTitle: string } | null> {
   const db = await getDatabase();
-  const row = await db.getFirstAsync<{
-    id: string;
-    recipe_id: string;
-    cooked_at: string;
-    photo_uri: string | null;
-    notes: string | null;
-    rating: number | null;
-    created_at: string;
-    recipe_title: string;
-  }>(
+  const row = await db.getFirstAsync<CookLogRow & { recipe_title: string }>(
     `SELECT c.*, r.title as recipe_title
      FROM cook_logs c
      JOIN recipes r ON r.id = c.recipe_id
      WHERE c.id = ?`,
     [id]
   );
-  if (!row) return null;
-  return {
-    recipeId: row.recipe_id,
-    recipeTitle: row.recipe_title,
-    log: {
-      id: row.id,
-      recipeId: row.recipe_id,
-      cookedAt: row.cooked_at,
-      photoUri: row.photo_uri ?? undefined,
-      notes: row.notes ?? undefined,
-      rating: row.rating ?? undefined,
-      createdAt: row.created_at,
-    },
-  };
+  return row ? { log: mapCookLog(row), recipeTitle: row.recipe_title } : null;
 }
 
 export async function createManualRecipeDraft(): Promise<Omit<Recipe, 'cookLogs'>> {

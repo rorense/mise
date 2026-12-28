@@ -5,9 +5,6 @@ import {
   KeyboardAvoidingView,
   ScrollView,
   View,
-  type ScrollViewProps,
-  type StyleProp,
-  type ViewStyle,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { IconButton } from './IconButton';
@@ -19,10 +16,6 @@ export type ScreenHeader = {
   back?: boolean;
   /** Overrides the default `router.back()`. */
   onBack?: () => void;
-  /** Buttons pinned to the right of the title row. */
-  actions?: React.ReactNode;
-  /** Renders the title at display size. Reserved for the library home. */
-  large?: boolean;
 };
 
 export type ScreenProps = {
@@ -36,13 +29,8 @@ export type ScreenProps = {
   gap?: number;
   /** Pinned below the body, outside the scroll area. */
   footer?: React.ReactNode;
-  /** Extra bottom padding on top of the safe-area inset — clear a FAB with this. */
-  bottomInset?: number;
-  scrollProps?: Omit<ScrollViewProps, 'contentContainerStyle' | 'style'>;
   /** Needed by `useKeyboardSafeScroll` to bring a focused input into view. */
   scrollRef?: React.Ref<ScrollView>;
-  contentStyle?: StyleProp<ViewStyle>;
-  style?: StyleProp<ViewStyle>;
 };
 
 /**
@@ -60,11 +48,7 @@ export function Screen({
   gutter = space.xl,
   gap = space.lg,
   footer,
-  bottomInset = 0,
-  scrollProps,
   scrollRef,
-  contentStyle,
-  style,
 }: ScreenProps) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
@@ -86,7 +70,6 @@ export function Screen({
         // Without `scroll` the body owns the remaining height, so a child can
         // legitimately ask to fill it.
         scroll ? null : { flex: 1 },
-        contentStyle,
       ]}
     >
       {children}
@@ -98,10 +81,7 @@ export function Screen({
     // and the keyboard would cover the field. Pad on both platforms instead.
     <KeyboardAvoidingView
       behavior="padding"
-      style={[
-        { flex: 1, backgroundColor: colors.background, paddingTop: insets.top },
-        style,
-      ]}
+      style={{ flex: 1, backgroundColor: colors.background, paddingTop: insets.top }}
     >
       {header ? (
         <View
@@ -124,13 +104,12 @@ export function Screen({
             />
           ) : null}
           <Text
-            variant={header.large ? 'display' : 'title'}
+            variant="title"
             numberOfLines={1}
             style={{ flex: 1 }}
           >
             {header.title}
           </Text>
-          {header.actions}
         </View>
       ) : null}
 
@@ -138,11 +117,10 @@ export function Screen({
         <ScrollView
           ref={scrollRef}
           keyboardShouldPersistTaps="handled"
-          {...scrollProps}
           style={{ flex: 1 }}
           contentContainerStyle={{
             paddingTop: header ? 0 : space.md,
-            paddingBottom: insets.bottom + space.xxxl + bottomInset,
+            paddingBottom: insets.bottom + space.xxxl,
           }}
         >
           {body}

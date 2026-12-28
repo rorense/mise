@@ -114,12 +114,7 @@ export interface RecipeListItem {
   title: string;
   cuisine?: string;
   heroUri?: string;
-  mainImageUri?: string;
   cookCount: number;
   isFavorite: boolean;
   wantToCook: boolean;
-  isArchived: boolean;
-  lastCookedAt?: string;
-  updatedAt: string;
-  tags: string[];
 }

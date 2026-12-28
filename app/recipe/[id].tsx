@@ -32,7 +32,6 @@ import {
   setRecipeServingsOverride,
   setRecipeTags,
 } from '@/data/recipes';
-import { resolveRecipeHeroImage } from '@/domain/recipeImages';
 import {
   formatIngredientAmount,
   ingredientShowsAdjustToTasteHint,
@@ -123,7 +122,7 @@ export default function RecipeDetailScreen() {
   const [dialog, setDialog] = useState<{
     title: string;
     message: string;
-    actions: AppDialogAction[];
+    actions?: AppDialogAction[];
   } | null>(null);
   const [pendingAdjustments, setPendingAdjustments] = useState<RecipeAdjustment[]>([]);
   const [isLoggingCook, setIsLoggingCook] = useState(false);
@@ -216,10 +215,8 @@ export default function RecipeDetailScreen() {
   }
 
 
-  const hero = resolveRecipeHeroImage(
-    recipe.mainImageUri,
-    recipe.cookLogs.find((l) => l.photoUri)?.photoUri
-  );
+  const hero =
+    recipe.mainImageUri ?? recipe.cookLogs.find((l) => l.photoUri)?.photoUri;
   const sliderMax = Math.max(12, Math.round(recipe.baseServings));
   const ingredientSections = splitIngredientSections(recipe.ingredients);
 
@@ -334,7 +331,6 @@ export default function RecipeDetailScreen() {
       setDialog({
         title: 'Could not log cook',
         message: 'Please try again.',
-        actions: [{ label: 'OK', variant: 'primary' }],
       });
     } finally {
       setIsLoggingCook(false);
@@ -347,7 +343,6 @@ export default function RecipeDetailScreen() {
       setDialog({
         title: 'Permission',
         message: 'Photos permission is required.',
-        actions: [{ label: 'OK', variant: 'primary' }],
       });
       return;
     }
@@ -368,7 +363,6 @@ export default function RecipeDetailScreen() {
       setDialog({
         title: 'Permission',
         message: 'Camera permission is required.',
-        actions: [{ label: 'OK', variant: 'primary' }],
       });
       return;
     }
@@ -402,7 +396,6 @@ export default function RecipeDetailScreen() {
       setDialog({
         title: 'Permission',
         message: 'Photos permission is required.',
-        actions: [{ label: 'OK', variant: 'primary' }],
       });
       return;
     }
@@ -422,7 +415,6 @@ export default function RecipeDetailScreen() {
       setDialog({
         title: 'Permission',
         message: 'Camera permission is required.',
-        actions: [{ label: 'OK', variant: 'primary' }],
       });
       return;
     }
@@ -468,8 +460,7 @@ export default function RecipeDetailScreen() {
               setDialog({
                 title: 'No cook photo',
                 message: 'Log a cook with a photo first.',
-                actions: [{ label: 'OK', variant: 'primary' }],
-              });
+                      });
               return;
             }
             const ok = await setRecipeMainImageFromCookLog(recipe.id, latestWithPhoto.id);
@@ -488,8 +479,7 @@ export default function RecipeDetailScreen() {
                 result.deletedCount === 0
                   ? 'No unused photos found.'
                   : `Removed ${result.deletedCount} unused photo${result.deletedCount === 1 ? '' : 's'}.`,
-              actions: [{ label: 'OK', variant: 'primary' }],
-            });
+                  });
           },
         },
         {
@@ -513,7 +503,6 @@ export default function RecipeDetailScreen() {
       setDialog({
         title: 'Could not update',
         message: 'Please try again.',
-        actions: [{ label: 'OK', variant: 'primary' }],
       });
     }
   };
@@ -530,7 +519,6 @@ export default function RecipeDetailScreen() {
       setDialog({
         title: 'Could not update',
         message: 'Please try again.',
-        actions: [{ label: 'OK', variant: 'primary' }],
       });
     }
   };
@@ -546,7 +534,6 @@ export default function RecipeDetailScreen() {
       setDialog({
         title: 'Could not update tags',
         message: 'Please try again.',
-        actions: [{ label: 'OK', variant: 'primary' }],
       });
     } finally {
       setIsUpdatingTags(false);
@@ -1334,8 +1321,7 @@ export default function RecipeDetailScreen() {
                   setDialog({
                     title: 'Offline',
                     message: 'Connect to use the assistant.',
-                    actions: [{ label: 'OK', variant: 'primary' }],
-                  });
+                              });
                   return;
                 }
                 const credentials = await getAiCredentials();
@@ -1347,8 +1333,7 @@ export default function RecipeDetailScreen() {
                   setDialog({
                     title,
                     message,
-                    actions: [{ label: 'OK', variant: 'primary' }],
-                  });
+                              });
                   return;
                 }
                 sheetRef.current?.present(
@@ -1478,7 +1463,7 @@ export default function RecipeDetailScreen() {
           visible={dialog !== null}
           title={dialog?.title ?? ''}
           message={dialog?.message ?? ''}
-          actions={dialog?.actions ?? []}
+          actions={dialog?.actions}
           onClose={() => setDialog(null)}
         />
         <FullscreenImageViewer

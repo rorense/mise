@@ -330,7 +330,7 @@ A hybrid system with flat tonal layering as the default. The page is cream, sunk
 
 ### Shadow Vocabulary
 - **Level 1** (Android elevation 1; elsewhere 0 1px 3px at 6% black): resting cards, the selected segment, the servings bar.
-- **Level 2** (elevation 3; 0 2px 8px at 9%): available on cards; not used by the shipped screens.
+- **Level 2** (elevation 3; 0 2px 8px at 9%): defined as a token; no component uses it.
 - **Level 3** (elevation 6; 0 4px 16px at 14%): things that float above content, such as FABs, the active-timer bar and dialogs.
 
 ### Named Rules
@@ -371,7 +371,7 @@ The one-of-N switch that replaced rows of filter chips. An oat pill track with 4
 - **Corner Style:** 20.
 - **Background:** white.
 - **Shadow Strategy:** level 1 by default in light mode; hairline border in dark mode (see Elevation & Depth).
-- **Internal Padding:** 16, or none when a photo must bleed to the edges.
+- **Internal Padding:** 16.
 - **Tappable cards** require an accessibility label and dim to 0.85 when pressed.
 
 ### Inputs / Fields
@@ -383,7 +383,7 @@ The one-of-N switch that replaced rows of filter chips. An oat pill track with 4
 A centred white card (20 radius, 16 padding, 1px border, level 3) over a black scrim at 45% (60% in dark). Tapping the backdrop closes it. Title in heading.
 
 ### Navigation
-There is no tab bar. The library home is the root; other screens push on top. Headers are in the page flow: an optional surface-circle back button, a title, and right-aligned icon actions. The library uses the display title. Over a hero photo, the back and action buttons switch to the on-image variant.
+There is no tab bar. The library home is the root; other screens push on top. Headers are in the page flow: an optional surface-circle back button and a title. The library builds its own title row, with the display title and right-aligned icon actions. Over a hero photo, the back and action buttons switch to the on-image variant.
 
 ### Photo Tile and Lead Card
 Photos carry the library. Tiles are square in the grid and 16:10 in the list, with 20 corners and an oat placeholder with a muted restaurant icon when no photo exists. The title (subheading, up to two lines) and a caption meta line sit **below** the photo, never on it. The lead card is the one exception: the next want-to-cook recipe, full width and 216 tall, with its title in heading over an `ImageScrim` (a 4-band black ramp from 0% to 68%) and a small translucent pill holding a flame and "Want to cook".

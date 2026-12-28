@@ -29,7 +29,7 @@ export default function ImportScreen() {
   const [dialog, setDialog] = useState<{
     title: string;
     message: string;
-    actions: AppDialogAction[];
+    actions?: AppDialogAction[];
   } | null>(null);
 
   useEffect(() => {
@@ -70,7 +70,6 @@ export default function ImportScreen() {
       setDialog({
         title: 'Offline',
         message: 'Connect to Wi-Fi to import recipes.',
-        actions: [{ label: 'OK', variant: 'primary' }],
       });
       return null;
     }
@@ -83,7 +82,6 @@ export default function ImportScreen() {
       setDialog({
         title,
         message,
-        actions: [{ label: 'OK', variant: 'primary' }],
       });
       return null;
     }
@@ -111,7 +109,6 @@ export default function ImportScreen() {
       setDialog({
         title: 'Missing URL',
         message: 'Paste a recipe link first.',
-        actions: [{ label: 'OK', variant: 'primary' }],
       });
       return;
     }
@@ -121,7 +118,6 @@ export default function ImportScreen() {
       setDialog({
         title: 'Invalid URL',
         message: 'Please enter a full URL including https://',
-        actions: [{ label: 'OK', variant: 'primary' }],
       });
       return;
     }
@@ -147,7 +143,6 @@ export default function ImportScreen() {
       setDialog({
         title: 'Missing text',
         message: 'Paste recipe text before extracting.',
-        actions: [{ label: 'OK', variant: 'primary' }],
       });
       return;
     }
@@ -255,7 +250,7 @@ export default function ImportScreen() {
         visible={dialog !== null}
         title={dialog?.title ?? ''}
         message={dialog?.message ?? ''}
-        actions={dialog?.actions ?? []}
+        actions={dialog?.actions}
         onClose={() => setDialog(null)}
       />
     </Screen>
