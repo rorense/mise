@@ -99,6 +99,11 @@ Use this flow when you need an Android build again:
      npx eas build -p android --profile development
      ```
 
+   > Every profile installs as the same app. Before putting a development build
+   > on the phone that holds your real recipes, export a backup from Settings.
+   > Never uninstall the app to get past a signature error: that deletes the
+   > recipes and photos.
+
 4. Open the build link from terminal output to download/install the artifact.
 
 For local emulator/device testing (not a release artifact), run:

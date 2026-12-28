@@ -1,3 +1,4 @@
+import { isIngredientSectionHeading } from '@/domain/scaling';
 import { isRecord } from '@/lib/guards';
 import { cleanModelJson, llmCompletion } from '@/lib/llm';
 import { newId } from '@/lib/id';
@@ -160,6 +161,7 @@ function parseSuggestions(
 
 function buildUserPrompt(recipe: Recipe, note: string): string {
   const ingredients = recipe.ingredients
+    .filter((ing) => !isIngredientSectionHeading(ing))
     .map((ing) =>
       [
         ing.id,

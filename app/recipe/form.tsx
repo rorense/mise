@@ -19,7 +19,7 @@ import { formatQuantity, isIngredientSectionHeading } from '@/domain/scaling';
 import { describeAiUnavailable, getAiCredentials } from '@/lib/aiConfig';
 import { newId } from '@/lib/id';
 import { importFromManualText } from '@/lib/import/pipeline';
-import { restoreImportDraft, takeImportDraft } from '@/lib/importDraftStore';
+import { clearSavedImportDraft, takeImportDraft } from '@/lib/importDraftStore';
 import { getSeenStepDragHint, setSeenStepDragHint } from '@/lib/secrets';
 import {
   useKeyboardSafeScroll,
@@ -207,11 +207,12 @@ export default function RecipeFormScreen() {
         setRecipe(rest);
         setBaseline(JSON.stringify(rest));
       } else {
-        const importedDraft = takeImportDraft() ?? (await restoreImportDraft());
+        const importedDraft = takeImportDraft();
         if (importedDraft) {
           setStartedFromImport(true);
           setRecipe(importedDraft);
-          setBaseline(JSON.stringify(importedDraft));
+          // Never saved, so leaving has to ask even before the first edit.
+          setBaseline('');
         } else {
           const blank = await createManualRecipeDraft();
           setRecipe(blank);
@@ -353,6 +354,7 @@ export default function RecipeFormScreen() {
       await saveRecipe(recipe);
       setBaseline(JSON.stringify(recipe));
       if (!recipeId && startedFromImport) {
+        void clearSavedImportDraft();
         router.replace({
           pathname: '/recipe/[id]',
           params: { id: recipe.id, fromImport: '1' },
@@ -580,23 +582,19 @@ export default function RecipeFormScreen() {
                       onValueChange={(asHeading) => {
                         const next = [...recipe.ingredients];
                         next[idx] = asHeading
-                          ? {
-                              ...ing,
-                              amountMode: 'exact',
-                              quantity: 0,
-                              unit: null,
-                              scalable: false,
-                              notes: undefined,
-                              isSectionHeading: true,
-                            }
-                          : {
-                              ...ing,
-                              amountMode: ing.amountMode === 'to_taste' ? 'exact' : ing.amountMode,
-                              quantity: ing.quantity > 0 ? ing.quantity : 1,
-                              unit: ing.unit ?? getDefaultIngredientUnit(ing.quantity > 0 ? ing.quantity : 1),
-                              scalable: true,
-                              isSectionHeading: false,
-                            };
+                          ? // Keeps the amount, so switching back restores it.
+                            { ...ing, isSectionHeading: true }
+                          : ing.quantity > 0 || ing.amountMode === 'to_taste'
+                            ? { ...ing, isSectionHeading: false }
+                            : {
+                                // No amount to restore. Quantity stays 0 so
+                                // saving asks for one; the unit stops the name
+                                // alone marking the row as a heading again.
+                                ...ing,
+                                unit: ing.unit ?? getDefaultIngredientUnit(0),
+                                scalable: true,
+                                isSectionHeading: false,
+                              };
                         setRecipe({ ...recipe, ingredients: next });
                         setShowUnitPickerForIngredientId(null);
                         setIngredientQuantityInputs((prev) => {
@@ -623,7 +621,13 @@ export default function RecipeFormScreen() {
                                 scalable: false,
                                 isSectionHeading: false,
                               }
-                            : { ...ing, amountMode: 'exact', scalable: true, isSectionHeading: false };
+                            : {
+                                ...ing,
+                                amountMode: 'exact',
+                                unit: ing.unit ?? getDefaultIngredientUnit(0),
+                                scalable: true,
+                                isSectionHeading: false,
+                              };
                           setRecipe({ ...recipe, ingredients: next });
                           setShowUnitPickerForIngredientId(null);
                           setIngredientQuantityInputs((prev) => {
@@ -656,30 +660,18 @@ export default function RecipeFormScreen() {
                           value={ingredientQuantityInputs[ing.id] ?? String(ing.quantity)}
                           onChangeText={(t) => {
                             setIngredientQuantityInputs((prev) => ({ ...prev, [ing.id]: t }));
-                            const parsed = parseQuantityInput(t);
-                            if (parsed === null) return;
+                            // Save does not blur this field, so blank or
+                            // unreadable text must count as 0 straight away.
+                            const quantity = parseQuantityInput(t) ?? 0;
                             const next = [...recipe.ingredients];
                             next[idx] = {
                               ...ing,
-                              quantity: parsed,
-                              unit: getAutoAdjustedIngredientUnit(ing.unit, parsed),
+                              quantity,
+                              unit: getAutoAdjustedIngredientUnit(ing.unit, quantity),
                             };
                             setRecipe({ ...recipe, ingredients: next });
                           }}
                           onBlur={() => {
-                            const raw = ingredientQuantityInputs[ing.id];
-                            if (raw === undefined) return;
-                            const parsed = parseQuantityInput(raw);
-                            const next = [...recipe.ingredients];
-                            next[idx] = {
-                              ...ing,
-                              quantity: parsed ?? 0,
-                              unit:
-                                parsed === null
-                                  ? ing.unit
-                                  : getAutoAdjustedIngredientUnit(ing.unit, parsed),
-                            };
-                            setRecipe({ ...recipe, ingredients: next });
                             setIngredientQuantityInputs((prev) => {
                               const updated = { ...prev };
                               delete updated[ing.id];
@@ -989,13 +981,18 @@ export default function RecipeFormScreen() {
       <ConfirmDialog
         visible={showDiscardConfirm}
         destructive
-        title="Discard changes?"
-        message="Your edits to this recipe have not been saved."
+        title={startedFromImport ? 'Discard this import?' : 'Discard changes?'}
+        message={
+          startedFromImport
+            ? 'This recipe has not been saved yet.'
+            : 'Your edits to this recipe have not been saved.'
+        }
         confirmLabel="Discard"
         cancelLabel="Keep editing"
         onConfirm={() => {
           setShowDiscardConfirm(false);
           setBaseline(null);
+          if (startedFromImport) void clearSavedImportDraft();
           leaveScreen();
         }}
         onCancel={() => setShowDiscardConfirm(false)}

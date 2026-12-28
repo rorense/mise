@@ -2,7 +2,11 @@ import { AppDialog, type AppDialogAction } from '@/components/AppDialog';
 import { Button, Screen, SegmentedControl, TextField } from '@/components/ui';
 import { describeAiUnavailable, getAiCredentials } from '@/lib/aiConfig';
 import { importFromManualText, importFromUrl } from '@/lib/import/pipeline';
-import { setImportDraft } from '@/lib/importDraftStore';
+import {
+  clearSavedImportDraft,
+  loadSavedImportDraft,
+  setImportDraft,
+} from '@/lib/importDraftStore';
 import {
   useKeyboardSafeScroll,
 } from '@/lib/ui/keyboardSafe';
@@ -36,6 +40,29 @@ export default function ImportScreen() {
       }
     })();
   }, []);
+
+  // An import still on disk here means the app closed before it was saved.
+  useEffect(() => {
+    (async () => {
+      const saved = await loadSavedImportDraft();
+      if (!saved) return;
+      setDialog({
+        title: 'Unsaved import found',
+        message: `"${saved.title}" was imported but never saved. Edits you made to it are not included.`,
+        actions: [
+          { label: 'Discard', onPress: clearSavedImportDraft },
+          {
+            label: 'Open',
+            variant: 'primary',
+            onPress: () => {
+              setImportDraft(saved);
+              router.push('/recipe/form');
+            },
+          },
+        ],
+      });
+    })();
+  }, [router]);
 
   const getAiConfig = async () => {
     const state = await NetInfo.fetch();

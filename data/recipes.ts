@@ -1121,7 +1121,15 @@ export async function restoreRecipeVersion(versionId: string): Promise<boolean> 
   } catch {
     return false;
   }
-  await saveRecipe({ ...parsed, id: version.recipe_id });
+  const current = await getRecipeById(version.recipe_id);
+  if (!current) return false;
+  // Keep the current photo: replacing one deletes its file, so the snapshot's
+  // path may point at nothing.
+  await saveRecipe({
+    ...parsed,
+    id: version.recipe_id,
+    mainImageUri: current.mainImageUri,
+  });
   return true;
 }
 

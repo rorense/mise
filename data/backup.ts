@@ -1,3 +1,4 @@
+import { File } from 'expo-file-system';
 import * as FileSystem from 'expo-file-system/legacy';
 import { getDatabase } from '@/db/client';
 import { isRecord } from '@/lib/guards';
@@ -78,28 +79,25 @@ function toRelativeMediaPath(uri: string): string | null {
   return null;
 }
 
-async function collectPhotos(uris: (string | null)[]): Promise<BackupPhoto[]> {
-  const photos: BackupPhoto[] = [];
-  const seen = new Set<string>();
-  for (const uri of uris) {
-    if (!uri) continue;
-    const path = toRelativeMediaPath(uri);
-    if (!path || seen.has(path)) continue;
-    seen.add(path);
-    try {
-      const info = await FileSystem.getInfoAsync(uri);
-      if (!info.exists || info.isDirectory) continue;
-      photos.push({
-        path,
-        data: await FileSystem.readAsStringAsync(uri, {
-          encoding: FileSystem.EncodingType.Base64,
-        }),
-      });
-    } catch {
-      // A missing or unreadable file is skipped rather than failing the export.
-    }
+/**
+ * Restore writes to this path inside the document folder, which also holds the
+ * live database, so anything outside the photo folders is refused.
+ */
+function isMediaPath(path: string): boolean {
+  return toRelativeMediaPath(`/${path}`) === path && !path.includes('%');
+}
+
+async function readPhoto(uri: string): Promise<BackupPhoto | null> {
+  const path = toRelativeMediaPath(uri);
+  if (!path) return null;
+  try {
+    const data = await FileSystem.readAsStringAsync(uri, {
+      encoding: FileSystem.EncodingType.Base64,
+    });
+    return { path, data };
+  } catch {
+    return null;
   }
-  return photos;
 }
 
 /**
@@ -146,7 +144,15 @@ function localPhotoUri(
   return (name && byName.get(name)) ?? original;
 }
 
-export async function exportBackupPayload(): Promise<BackupPayload> {
+/**
+ * Writes a backup to `uri` piece by piece, so only one photo is in memory at a
+ * time. Building the whole file as one string ran out of memory on large
+ * libraries, leaving no way to back up at all.
+ *
+ * A photo that cannot be read is left out and counted, not fatal: the rest of
+ * the backup is still worth having.
+ */
+export async function exportBackupToFile(uri: string): Promise<{ skippedPhotos: number }> {
   const db = await getDatabase();
   const appearance = await getAppearance();
   const [
@@ -170,32 +176,54 @@ export async function exportBackupPayload(): Promise<BackupPayload> {
     db.getAllAsync<BackupRow>('SELECT * FROM recipe_versions'),
     db.getAllAsync<BackupRow>('SELECT * FROM queued_ai_actions'),
   ]);
-
-  const photos = await collectPhotos([
-    ...recipes.map((row) => (row.main_image_uri as string | null) ?? null),
-    ...cookLogs.map((row) => (row.photo_uri as string | null) ?? null),
-  ]);
-
-  return {
-    version: 1,
-    exportedAt: new Date().toISOString(),
-    settings: {
-      appearance,
-      unitsDisplay: 'compact',
-    },
-    photos,
-    tables: {
-      recipes,
-      ingredients,
-      steps,
-      tags,
-      recipe_tags: recipeTags,
-      cook_logs: cookLogs,
-      recipe_adjustments: recipeAdjustments,
-      recipe_versions: recipeVersions,
-      queued_ai_actions: queuedAiActions,
-    },
+  const settings: BackupPayload['settings'] = { appearance, unitsDisplay: 'compact' };
+  const tables: BackupPayload['tables'] = {
+    recipes,
+    ingredients,
+    steps,
+    tags,
+    recipe_tags: recipeTags,
+    cook_logs: cookLogs,
+    recipe_adjustments: recipeAdjustments,
+    recipe_versions: recipeVersions,
+    queued_ai_actions: queuedAiActions,
   };
+  // Only local files: a recipe's main image can also be a web address, which
+  // travels in its row and needs no copy.
+  const photoUris = new Set(
+    [...recipes.map((row) => row.main_image_uri), ...cookLogs.map((row) => row.photo_uri)].filter(
+      (value): value is string => typeof value === 'string' && value.startsWith('file://')
+    )
+  );
+
+  const file = new File(uri);
+  file.create({ overwrite: true });
+  try {
+    const handle = file.open();
+    try {
+      const encoder = new TextEncoder();
+      const write = (text: string) => handle.writeBytes(encoder.encode(text));
+      let written = 0;
+
+      write(
+        `{"version":1,"exportedAt":${JSON.stringify(new Date().toISOString())},"settings":${JSON.stringify(settings)},"photos":[`
+      );
+      for (const photoUri of photoUris) {
+        const photo = await readPhoto(photoUri);
+        if (!photo) continue;
+        write(`${written > 0 ? ',' : ''}${JSON.stringify(photo)}`);
+        written += 1;
+      }
+      write(`],"tables":${JSON.stringify(tables)}}`);
+      return { skippedPhotos: photoUris.size - written };
+    } finally {
+      handle.close();
+    }
+  } catch (error) {
+    // A half-written file must not be mistaken for a backup.
+    file.delete();
+    throw error;
+  }
 }
 
 /** Count of recipes currently stored, for the "this will replace N" warning. */
@@ -207,9 +235,54 @@ export async function getStoredRecipeCount(): Promise<number> {
   return row?.c ?? 0;
 }
 
-export async function exportBackupJson(): Promise<string> {
-  const payload = await exportBackupPayload();
-  return JSON.stringify(payload);
+const READ_SLICE_BYTES = 256 * 1024;
+const CHARS_PER_CALL = 8192;
+
+/**
+ * Backups are nearly all base64, so most slices are plain ASCII and take the
+ * fast path. Expo's `TextDecoder` works byte by byte in JavaScript and would
+ * take far too long over a whole backup.
+ */
+function decodeSlice(bytes: Uint8Array): string {
+  let text = '';
+  for (let at = 0; at < bytes.length; at += CHARS_PER_CALL) {
+    text += String.fromCharCode.apply(
+      null,
+      bytes.subarray(at, at + CHARS_PER_CALL) as unknown as number[]
+    );
+  }
+  return /[\x80-\xff]/.test(text) ? new TextDecoder().decode(bytes) : text;
+}
+
+/**
+ * Reads a backup in slices. Asking Android for the whole file at once needs
+ * several times its size in memory, so a backup that exported fine could fail
+ * to open on the same phone.
+ */
+export function readBackupFile(uri: string): string {
+  const handle = new File(uri).open();
+  try {
+    const size = handle.size ?? 0;
+    const parts: string[] = [];
+    let offset = 0;
+    while (offset < size) {
+      handle.offset = offset;
+      const bytes = handle.readBytes(READ_SLICE_BYTES);
+      if (bytes.length === 0) throw new Error('Backup file ended early');
+      let end = bytes.length;
+      if (offset + end < size) {
+        // Never cut a multi-byte character in half: leave the last one, whole
+        // or not, for the next slice.
+        while (end > bytes.length - 3 && (bytes[end - 1] & 0xc0) === 0x80) end -= 1;
+        if (bytes[end - 1] >= 0xc0) end -= 1;
+      }
+      parts.push(decodeSlice(bytes.subarray(0, end)));
+      offset += end;
+    }
+    return parts.join('');
+  } finally {
+    handle.close();
+  }
 }
 
 function isBackupRows(value: unknown): value is BackupRow[] {
@@ -250,7 +323,8 @@ function validatePayload(value: unknown): BackupPayload {
         (photo): photo is BackupPhoto =>
           isRecord(photo) &&
           typeof photo.path === 'string' &&
-          typeof photo.data === 'string'
+          typeof photo.data === 'string' &&
+          isMediaPath(photo.path)
       )
     : [];
   return {
@@ -292,7 +366,9 @@ export function inspectBackupJson(rawJson: string): {
   };
 }
 
-export async function restoreBackupPayload(parsed: BackupPayload): Promise<void> {
+export async function restoreBackupPayload(
+  parsed: BackupPayload
+): Promise<{ restoredPhotos: number }> {
   const db = await getDatabase();
 
   // `PRAGMA foreign_keys` is a documented no-op inside a transaction, so it has
@@ -314,6 +390,7 @@ export async function restoreBackupPayload(parsed: BackupPayload): Promise<void>
   ) {
     await setAppearance(parsed.settings.appearance);
   }
+  return { restoredPhotos: photosByName.size };
 }
 
 async function restoreWithinTransaction(

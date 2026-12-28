@@ -6,24 +6,20 @@ type Draft = Omit<Recipe, 'cookLogs'>;
 let draft: Draft | null = null;
 
 /**
- * The in-memory draft is the fast path, but a freshly imported recipe is
- * several minutes of the user's time and an API call. Mirroring it to disk
- * means Android reclaiming the app on the preview screen no longer loses it.
+ * The in-memory draft hands an import to the recipe form. The disk copy outlives
+ * the process: if Android kills the app before the recipe is saved, the import
+ * screen offers it again. It holds the import as it arrived, not later edits.
  */
 function draftFilePath(): string | null {
   const dir = FileSystem.cacheDirectory;
   return dir ? `${dir}import-draft.json` : null;
 }
 
-async function writeDraftFile(value: Draft | null): Promise<void> {
+async function writeDraftFile(value: Draft): Promise<void> {
   const path = draftFilePath();
   if (!path) return;
   try {
-    if (value === null) {
-      await FileSystem.deleteAsync(path, { idempotent: true });
-    } else {
-      await FileSystem.writeAsStringAsync(path, JSON.stringify(value));
-    }
+    await FileSystem.writeAsStringAsync(path, JSON.stringify(value));
   } catch {
     // Persistence is best-effort; the in-memory copy still works.
   }
@@ -37,13 +33,22 @@ export function setImportDraft(recipe: Draft): void {
 export function takeImportDraft(): Draft | null {
   const d = draft;
   draft = null;
-  void writeDraftFile(null);
   return d;
 }
 
-/** Recovers a draft written before the process was killed. */
-export async function restoreImportDraft(): Promise<Draft | null> {
-  if (draft) return draft;
+/** Call once the import is saved or deliberately discarded. */
+export async function clearSavedImportDraft(): Promise<void> {
+  const path = draftFilePath();
+  if (!path) return;
+  try {
+    await FileSystem.deleteAsync(path, { idempotent: true });
+  } catch {
+    // Worst case the import screen offers this draft once more.
+  }
+}
+
+/** Reads back an import that was neither saved nor discarded. */
+export async function loadSavedImportDraft(): Promise<Draft | null> {
   const path = draftFilePath();
   if (!path) return null;
   try {
@@ -53,7 +58,6 @@ export async function restoreImportDraft(): Promise<Draft | null> {
       await FileSystem.readAsStringAsync(path)
     ) as Draft;
     if (!parsed || typeof parsed.id !== 'string') return null;
-    draft = parsed;
     return parsed;
   } catch {
     return null;

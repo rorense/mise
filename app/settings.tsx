@@ -11,9 +11,10 @@ import {
   TextField,
 } from '@/components/ui';
 import {
-  exportBackupJson,
+  exportBackupToFile,
   getStoredRecipeCount,
   inspectBackupJson,
+  readBackupFile,
   restoreBackupPayload,
   type BackupPayload,
   type BackupSummary,
@@ -97,9 +98,17 @@ export default function SettingsScreen() {
       if (!file?.uri) {
         throw new Error('No file selected');
       }
-      const rawBackup = await FileSystem.readAsStringAsync(file.uri, {
-        encoding: FileSystem.EncodingType.UTF8,
-      });
+      let rawBackup: string;
+      try {
+        rawBackup = readBackupFile(file.uri);
+      } catch {
+        setDialog({
+          title: 'Could not open backup',
+          message:
+            'The file could not be read on this phone. The backup itself may be fine, so keep it. Nothing has been changed.',
+        });
+        return;
+      }
       const { payload, summary } = inspectBackupJson(rawBackup);
       const currentRecipeCount = await getStoredRecipeCount();
       setPendingRestore({ payload, summary, currentRecipeCount });
@@ -118,7 +127,7 @@ export default function SettingsScreen() {
     setPendingRestore(null);
     setIsRestoring(true);
     try {
-      await restoreBackupPayload(payload);
+      const { restoredPhotos } = await restoreBackupPayload(payload);
       const restoredAppearance = await getAppearance();
       if (restoredAppearance) {
         setMode(restoredAppearance);
@@ -129,7 +138,11 @@ export default function SettingsScreen() {
         message: `Restored ${formatCount(summary.recipes, 'recipe')}, ${formatCount(
           summary.cookLogs,
           'cook log'
-        )} and ${formatCount(summary.photos, 'photo')}.`,
+        )} and ${
+          restoredPhotos === summary.photos
+            ? formatCount(summary.photos, 'photo')
+            : `${restoredPhotos} of ${formatCount(summary.photos, 'photo')}. Keep the backup file: some photos could not be written`
+        }.`,
       });
     } catch {
       setDialog({
@@ -144,7 +157,6 @@ export default function SettingsScreen() {
 
   const exportBackup = useCallback(async () => {
     try {
-      const json = await exportBackupJson();
       // Cache, not documents: the OS reclaims this, and it no longer
       // inflates the storage figure shown above.
       const cacheDir = FileSystem.cacheDirectory ?? FileSystem.documentDirectory;
@@ -152,14 +164,19 @@ export default function SettingsScreen() {
         throw new Error('Storage directory unavailable');
       }
       const backupPath = `${cacheDir}mise-backup-${Date.now()}.json`;
-      await FileSystem.writeAsStringAsync(backupPath, json);
+      const { skippedPhotos } = await exportBackupToFile(backupPath);
       if (await Sharing.isAvailableAsync()) {
         await Sharing.shareAsync(backupPath);
       }
       setDialog({
         title: 'Backup ready',
         message:
-          'Includes your recipes, cook logs and photos. Save it somewhere off this device.',
+          skippedPhotos === 0
+            ? 'Includes your recipes, cook logs and photos. Save it somewhere off this device.'
+            : `Includes your recipes and cook logs, but ${formatCount(
+                skippedPhotos,
+                'photo'
+              )} could not be read and ${skippedPhotos === 1 ? 'is' : 'are'} not in it. Save it somewhere off this device.`,
       });
     } catch {
       setDialog({
