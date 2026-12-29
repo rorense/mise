@@ -1,7 +1,9 @@
 import CookLogScreen from '@/app/cook-log/[id]';
+import CookModeScreen from '@/app/recipe/cook/[id]';
 import VersionsScreen from '@/app/recipe/versions/[id]';
 import { deleteCookLog, listRecipeCards, restoreRecipeVersion, type RecipeListItem } from '@/data/recipes';
 import { ThemeProvider } from '@/theme/ThemeContext';
+import type { Recipe } from '@/types/recipe';
 import React from 'react';
 import type { ReactTestInstance } from 'react-test-renderer';
 import { act, create } from 'react-test-renderer';
@@ -17,7 +19,7 @@ const mockRouter = {
 
 jest.mock('expo-router', () => ({
   useRouter: () => mockRouter,
-  useLocalSearchParams: () => ({ id: 'recipe-1' }),
+  useLocalSearchParams: () => ({ id: 'recipe-1', servings: '8' }),
   // Run the effect body once, like a real focus would.
   useFocusEffect: (cb: () => void | (() => void)) => {
     const React_ = jest.requireActual('react');
@@ -38,6 +40,11 @@ jest.mock('@/lib/ai/offlineQueue', () => ({
   drainOfflineAiQueue: jest.fn(async () => undefined),
 }));
 
+const mockStartTimer = jest.fn();
+jest.mock('@/lib/ui/stepTimer', () => ({
+  useStepTimer: () => ({ timer: null, start: mockStartTimer }),
+}));
+
 const RECIPE_CARD: RecipeListItem = {
   id: 'recipe-1',
   title: 'Roast Chicken',
@@ -47,7 +54,21 @@ const RECIPE_CARD: RecipeListItem = {
   wantToCook: false,
 };
 
+const RECIPE: Pick<Recipe, 'baseServings' | 'steps'> = {
+  baseServings: 4,
+  steps: [
+    {
+      id: 's1',
+      order: 0,
+      instruction: 'Add {{qty_1}} stock.',
+      scalableQuantities: [{ placeholder: '{{qty_1}}', baseQuantity: 250, unit: 'ml' }],
+    },
+    { id: 's2', order: 1, instruction: 'Simmer for 10 min.', scalableQuantities: [] },
+  ],
+};
+
 jest.mock('@/data/recipes', () => ({
+  getRecipeById: jest.fn(async () => RECIPE),
   getAllTags: jest.fn(async () => ['weeknight', 'roast']),
   getAllCuisines: jest.fn(async () => ['French', 'Thai']),
   listRecipeCards: jest.fn(async () => [RECIPE_CARD]),
@@ -73,12 +94,13 @@ jest.mock('@/data/recipes', () => ({
   deleteCookLog: jest.fn(async () => undefined),
 }));
 
+let openTree: ReturnType<typeof create> | undefined;
+
 async function renderScreen(ui: React.ReactElement) {
-  let renderer!: ReturnType<typeof create>;
   await act(async () => {
-    renderer = create(<ThemeProvider>{ui}</ThemeProvider>);
+    openTree = create(<ThemeProvider>{ui}</ThemeProvider>);
   });
-  return renderer;
+  return openTree!;
 }
 
 /**
@@ -114,6 +136,12 @@ function pressableLabelled(root: ReactTestInstance, label: string): ReactTestIns
 
 beforeEach(() => {
   jest.clearAllMocks();
+});
+
+// A screen left open keeps its timers, which then fire after Jest has shut down.
+afterEach(() => {
+  act(() => openTree?.unmount());
+  openTree = undefined;
 });
 
 describe('library screen', () => {
@@ -157,6 +185,21 @@ describe('library screen', () => {
   });
 });
 
+describe('library lead card', () => {
+  it('leads with a want-to-cook recipe and leaves it out of the grid', async () => {
+    jest
+      .mocked(listRecipeCards)
+      .mockResolvedValueOnce([
+        RECIPE_CARD,
+        { id: 'recipe-2', title: 'Laksa', cookCount: 0, isFavorite: false, wantToCook: true },
+      ]);
+    const body = textIn(await renderScreen(<LibraryScreen />));
+
+    expect(body.split('Laksa')).toHaveLength(2);
+    expect(body.indexOf('Laksa')).toBeLessThan(body.indexOf('Roast Chicken'));
+  });
+});
+
 describe('empty library', () => {
   it('says there are no recipes only once the first query has returned', async () => {
     let finishQuery!: (rows: never[]) => void;
@@ -174,6 +217,21 @@ describe('empty library', () => {
 
     act(() => pressableLabelled(tree.root, 'Add your first recipe').props.onPress());
     expect(mockRouter.push).toHaveBeenCalledWith('/import');
+  });
+});
+
+describe('cooking mode', () => {
+  it('walks through the scaled steps, starts a timer and leaves at the end', async () => {
+    const tree = await renderScreen(<CookModeScreen />);
+    expect(textIn(tree)).toContain('Add 500 ml stock.');
+
+    act(() => pressableLabelled(tree.root, 'Next step').props.onPress());
+    expect(textIn(tree)).toContain('Simmer for 10 min.');
+    act(() => pressableLabelled(tree.root, 'Start 10m timer').props.onPress());
+    expect(mockStartTimer).toHaveBeenCalledWith('s2', 'Step 2 · 10m', 600);
+
+    act(() => pressableLabelled(tree.root, 'Finish').props.onPress());
+    expect(mockRouter.back).toHaveBeenCalledTimes(1);
   });
 });
 

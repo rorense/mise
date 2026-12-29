@@ -2,6 +2,7 @@ import RecipeScreen from '@/app/recipe/[id]';
 import ReviewScreen from '@/app/recipe/adjustments/[id]';
 import * as data from '@/data/recipes';
 import { drainOfflineAiQueue } from '@/lib/ai/offlineQueue';
+import { ingredient } from '@/test-utils/ingredient';
 import { ThemeProvider } from '@/theme/ThemeContext';
 import type { RecipeAdjustment } from '@/types/recipe';
 import React from 'react';
@@ -186,6 +187,21 @@ describe('servings', () => {
     await render(<RecipeScreen />);
     await press('More servings');
     expect(mocked.setRecipeServingsOverride).toHaveBeenCalledWith('r1', 13);
+  });
+
+  it('scales the amounts on the page', async () => {
+    mocked.getRecipeById.mockResolvedValue({
+      ...RECIPE,
+      ingredients: [
+        ingredient({ id: 'flour', name: 'flour', quantity: 500, unit: 'g', scalable: true }),
+        ingredient({ id: 'yeast', name: 'yeast', quantity: 7, unit: 'g' }),
+      ],
+    });
+    await render(<RecipeScreen />);
+    expect(shows('500 g')).toBe(true);
+    await press('More servings');
+    expect(shows('625 g')).toBe(true);
+    expect(shows('7 g')).toBe(true);
   });
 
   it('opens a recipe for 2.5 at 2.5', async () => {

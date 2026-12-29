@@ -159,6 +159,20 @@ describe('recipe form', () => {
     expect(files.has(SAVED_DRAFT)).toBe(false);
   });
 
+  it('saves a new title and leaves the rest of the recipe alone', async () => {
+    mockParams = { recipeId: 'r1' };
+    const recipe = { ...draftWith({}), isFavorite: true, cuisine: 'French', tags: ['bake'] };
+    (getRecipeById as jest.Mock).mockResolvedValueOnce({ ...recipe, cookLogs: [] });
+    await render(<RecipeFormScreen />);
+    await fire('Title', 'onChangeText', 'Rye bread');
+    await fire(/^Save/, 'onPress');
+    expect((saveRecipe as jest.Mock).mock.calls[0][0]).toEqual({
+      ...recipe,
+      title: 'Rye bread',
+      updatedAt: expect.any(String),
+    });
+  });
+
   it('goes back to the recipe after an edit, and opens it after an import', async () => {
     mockParams = { recipeId: 'r1' };
     (getRecipeById as jest.Mock).mockResolvedValueOnce({ ...draftWith({}), cookLogs: [] });

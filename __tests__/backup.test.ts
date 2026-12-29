@@ -66,6 +66,64 @@ async function wipe() {
   await db.execAsync('DELETE FROM recipes; DELETE FROM tags;');
 }
 
+// Tables and columns come from the database itself, so one added by a later
+// migration fails these tests until backup and restore carry it.
+async function tableNames(): Promise<string[]> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<{ name: string }>(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name <> 'schema_migrations' ORDER BY rowid"
+  );
+  return rows.map((row) => row.name);
+}
+
+async function readTables(tables: string[]) {
+  const db = await getDatabase();
+  const rows: Record<string, unknown[]> = {};
+  for (const table of tables) rows[table] = await db.getAllAsync(`SELECT * FROM ${table}`);
+  return rows;
+}
+
+async function clearTables(tables: string[]) {
+  const db = await getDatabase();
+  for (const table of [...tables].reverse()) await db.execAsync(`DELETE FROM ${table}`);
+}
+
+/** Columns that accept only certain values. None of these is the default. */
+const ALLOWED_VALUES: Record<string, string> = {
+  source_type: 'url',
+  amount_mode: 'to_taste',
+  status: 'ignored',
+  action_type: 'cook_log_adjustment',
+};
+
+/** Puts one row in each table, with a value in every column that differs from its default. */
+async function fillEveryTable(): Promise<string[]> {
+  const db = await getDatabase();
+  const tables = await tableNames();
+  await clearTables(tables);
+  for (const table of tables) {
+    const columns = await db.getAllAsync<{ name: string; type: string; dflt_value: string | null }>(
+      `PRAGMA table_info(${table})`
+    );
+    const links = await db.getAllAsync<{ from: string; table: string; to: string }>(
+      `PRAGMA foreign_key_list(${table})`
+    );
+    const values = columns.map(({ name, type, dflt_value }) => {
+      const link = links.find((entry) => entry.from === name);
+      if (link) return `${link.table}.${link.to}`;
+      if (type === 'REAL') return 2.5;
+      if (type === 'INTEGER') return dflt_value === '1' ? 0 : 1;
+      return ALLOWED_VALUES[name] ?? `${table}.${name}`;
+    });
+    await db.runAsync(
+      `INSERT INTO ${table} (${columns.map((column) => column.name).join(', ')})
+       VALUES (${columns.map(() => '?').join(', ')})`,
+      values
+    );
+  }
+  return tables;
+}
+
 describe('backup and restore', () => {
   beforeEach(async () => {
     files.clear();
@@ -98,6 +156,29 @@ describe('backup and restore', () => {
     expect(await getRecipeById('r1')).toEqual(before);
     expect([...files.get(HERO)!]).toEqual([1, 2, 3, 255]);
     expect([...files.get(COOKED)!]).toEqual([9, 8, 7]);
+  });
+
+  it('brings back every column of every table', async () => {
+    const tables = await fillEveryTable();
+    const before = await readTables(tables);
+    await exportBackupToFile(BACKUP);
+    await clearTables(tables);
+
+    await restoreBackupPayload(inspectBackupJson(readBackupFile(BACKUP)).payload);
+    expect(await readTables(tables)).toEqual(before);
+  });
+
+  it('leaves everything as it was when a row cannot be restored', async () => {
+    const tables = await tableNames();
+    const before = await readTables(tables);
+    await exportBackupToFile(BACKUP);
+    const raw = JSON.parse(readBackupFile(BACKUP));
+    raw.tables.cook_logs[0].cooked_at = null;
+
+    await expect(
+      restoreBackupPayload(inspectBackupJson(JSON.stringify(raw)).payload)
+    ).rejects.toThrow();
+    expect(await readTables(tables)).toEqual(before);
   });
 
   it('counts a missing photo but not a web image', async () => {
