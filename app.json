@@ -7,7 +7,6 @@
     "icon": "./assets/icon.png",
     "scheme": "mise",
     "userInterfaceStyle": "automatic",
-    "newArchEnabled": true,
     "updates": {
       "url": "https://u.expo.dev/be03d385-78a1-40c2-832f-8fec5d9b5f13"
     },
@@ -19,10 +18,6 @@
       "resizeMode": "contain",
       "backgroundColor": "#FAF8F5"
     },
-    "ios": {
-      "supportsTablet": true,
-      "bundleIdentifier": "com.mise.app"
-    },
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
@@ -30,34 +25,38 @@
       },
       "package": "com.mise.app",
       "permissions": [
-        "android.permission.POST_NOTIFICATIONS"
+        "android.permission.SCHEDULE_EXACT_ALARM",
+        "android.permission.USE_EXACT_ALARM"
+      ],
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW"
       ]
-    },
-    "androidStatusBar": {
-      "backgroundColor": "#FAF8F5",
-      "translucent": false
     },
     "plugins": [
       "expo-router",
       "expo-dev-client",
-      "expo-secure-store",
-      "expo-notifications",
+      [
+        "expo-secure-store",
+        {
+          "configureAndroidBackup": false
+        }
+      ],
+      "./plugins/withPhoneTransferBackup",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/notification-icon.png",
+          "color": "#B05426"
+        }
+      ],
       [
         "expo-image-picker",
         {
-          "photosPermission": "Allow Mise en to attach cook photos to your log.",
-          "cameraPermission": "Allow Mise en to take cook photos."
+          "microphonePermission": false
         }
-      ],
-      "expo-font"
+      ]
     ],
-    "experiments": {
-      "typedRoutes": false
-    },
     "extra": {
-      "router": {
-        "origin": false
-      },
       "eas": {
         "projectId": "be03d385-78a1-40c2-832f-8fec5d9b5f13"
       }

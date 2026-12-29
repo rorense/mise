@@ -1,7 +1,8 @@
 import { AppDialog } from '@/components/AppDialog';
 import {
+  cancelTimerNotification,
   ensureTimerNotificationPermission,
-  presentTimerDoneNotification,
+  scheduleTimerNotification,
 } from '@/lib/timerNotifications';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -38,20 +39,19 @@ export function StepTimerProvider({ children }: { children: React.ReactNode }) {
   const [doneLabel, setDoneLabel] = useState<string | null>(null);
   const askedPermissionRef = useRef(false);
 
-  // The alert is sent outside the state updater, which React may run twice. The
-  // effect depends on endsAtMs, not the timer, so the interval is not rebuilt
-  // every second.
+  // The effect depends on endsAtMs, not the timer, so the alert and the interval
+  // are not set again every second.
   const endsAtMs = timer?.endsAtMs ?? null;
   const label = timer?.label ?? '';
 
   useEffect(() => {
     if (endsAtMs === null) return;
+    void scheduleTimerNotification(label, endsAtMs);
     const handle = setInterval(() => {
       const remainingSeconds = secondsLeft(endsAtMs);
       if (remainingSeconds === 0) {
         clearInterval(handle);
         setTimer(null);
-        void presentTimerDoneNotification(label);
         setDoneLabel(label);
         return;
       }
@@ -61,7 +61,11 @@ export function StepTimerProvider({ children }: { children: React.ReactNode }) {
           : current
       );
     }, 250);
-    return () => clearInterval(handle);
+    return () => {
+      clearInterval(handle);
+      // Paused, stopped or replaced. A timer that ran out keeps its alert.
+      if (Date.now() < endsAtMs) void cancelTimerNotification();
+    };
   }, [endsAtMs, label]);
 
   const start = useCallback((stepId: string, nextLabel: string, seconds: number) => {
