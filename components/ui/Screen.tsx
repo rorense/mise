@@ -34,12 +34,8 @@ export type ScreenProps = {
 };
 
 /**
- * The shared screen shell: safe-area handling, background, gutter, header.
- *
- * Screens used to hand-roll this with an absolutely positioned `BackButton`
- * plus `paddingTop: 72` — a magic number that assumed a small status bar and
- * let the button overlap the title on devices with a taller inset. The header
- * here is laid out in flow, so it cannot collide with anything.
+ * The shared screen shell: safe-area handling, background, gutter, header. The
+ * header is laid out in flow, so it cannot overlap the content.
  */
 export function Screen({
   children,
@@ -77,8 +73,8 @@ export function Screen({
   );
 
   return (
-    // Android runs edge-to-edge, so `adjustResize` no longer shrinks the window
-    // and the keyboard would cover the field. Pad on both platforms instead.
+    // Android runs edge-to-edge, so the window does not shrink for the keyboard,
+    // which would cover the field without this padding.
     <KeyboardAvoidingView
       behavior="padding"
       style={{ flex: 1, backgroundColor: colors.background, paddingTop: insets.top }}
@@ -100,14 +96,9 @@ export function Screen({
               icon="arrow-back"
               accessibilityLabel="Go back"
               onPress={goBack}
-              variant="surface"
             />
           ) : null}
-          <Text
-            variant="title"
-            numberOfLines={1}
-            style={{ flex: 1 }}
-          >
+          <Text variant="title" accessibilityRole="header" numberOfLines={1} style={{ flex: 1 }}>
             {header.title}
           </Text>
         </View>

@@ -13,7 +13,7 @@ import { radius, space } from '@/theme/tokens';
 import type { Recipe, RecipeAdjustment } from '@/types/recipe';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, View } from 'react-native';
 
 export default function RecipeAdjustmentsReviewScreen() {
@@ -30,7 +30,7 @@ export default function RecipeAdjustmentsReviewScreen() {
     let cancelled = false;
     (async () => {
       setIsLoading(true);
-      const nextAdjustment = await getRecipeAdjustmentById(String(id));
+      const nextAdjustment = await getRecipeAdjustmentById(id);
       if (!nextAdjustment) {
         if (!cancelled) {
           setAdjustment(null);
@@ -57,41 +57,23 @@ export default function RecipeAdjustmentsReviewScreen() {
     };
   }, [id]);
 
-  const suggestionCount = adjustment?.suggestions.length ?? 0;
-  const applyEnabled = useMemo(
-    () => selectedSuggestionIds.length > 0 && busyAction === null,
-    [selectedSuggestionIds.length, busyAction]
-  );
+  const applyEnabled = selectedSuggestionIds.length > 0 && busyAction === null;
 
   if (isLoading) {
-    return (
-      <ScreenLoading />
-    );
+    return <ScreenLoading />;
   }
 
   if (!adjustment || !recipe) {
     return (
-      <View
-        style={{
-          flex: 1,
-          alignItems: 'center',
-          justifyContent: 'center',
-          backgroundColor: colors.background,
-          paddingHorizontal: space.xxl,
-          gap: space.lg,
-        }}
-      >
-        <Ionicons name="checkmark-circle-outline" size={44} color={colors.textSecondary} />
-        <Text variant="heading" accessibilityRole="header">
-          No pending suggestions
+      <Screen header={{ title: 'No suggestions', back: true }}>
+        <Text variant="body" tone="secondary">
+          There are no suggested changes left to review.
         </Text>
-        <Button
-          label="Back to library"
-          onPress={() => router.replace('/')}
-        />
-      </View>
+      </Screen>
     );
   }
+
+  const suggestionCount = adjustment.suggestions.length;
 
   const returnToRecipe = () => {
     if (router.canGoBack()) router.back();
@@ -230,8 +212,6 @@ export default function RecipeAdjustmentsReviewScreen() {
               />
             </View>
 
-            {/* The before/after pair is the whole point of the row, so it gets
-                its own strip rather than being run together in a sentence. */}
             <View
               style={{
                 flexDirection: 'row',

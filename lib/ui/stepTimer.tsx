@@ -22,6 +22,10 @@ type StepTimerCtx = {
   stop: () => void;
 };
 
+function secondsLeft(endsAtMs: number): number {
+  return Math.max(0, Math.ceil((endsAtMs - Date.now()) / 1000));
+}
+
 const Ctx = createContext<StepTimerCtx | null>(null);
 
 /**
@@ -34,18 +38,17 @@ export function StepTimerProvider({ children }: { children: React.ReactNode }) {
   const [doneLabel, setDoneLabel] = useState<string | null>(null);
   const askedPermissionRef = useRef(false);
 
-  // The updater stays pure: React may call it more than once, and firing the
-  // notification from inside it produced duplicate alerts. Depending on
-  // endsAtMs rather than the whole timer object also stops the interval being
-  // torn down and rebuilt on every displayed second.
-  const endsAtMs = timer?.isPaused ? null : timer?.endsAtMs ?? null;
+  // The alert is sent outside the state updater, which React may run twice. The
+  // effect depends on endsAtMs, not the timer, so the interval is not rebuilt
+  // every second.
+  const endsAtMs = timer?.endsAtMs ?? null;
   const label = timer?.label ?? '';
 
   useEffect(() => {
     if (endsAtMs === null) return;
     const handle = setInterval(() => {
-      const remainingSeconds = Math.max(0, Math.ceil((endsAtMs - Date.now()) / 1000));
-      if (remainingSeconds <= 0) {
+      const remainingSeconds = secondsLeft(endsAtMs);
+      if (remainingSeconds === 0) {
         clearInterval(handle);
         setTimer(null);
         void presentTimerDoneNotification(label);
@@ -79,17 +82,19 @@ export function StepTimerProvider({ children }: { children: React.ReactNode }) {
   const togglePause = useCallback(() => {
     setTimer((current) => {
       if (!current) return current;
-      if (current.isPaused) {
+      if (current.endsAtMs === null) {
         return {
           ...current,
           isPaused: false,
           endsAtMs: Date.now() + current.remainingSeconds * 1000,
         };
       }
-      const remainingSeconds = current.endsAtMs
-        ? Math.max(0, Math.ceil((current.endsAtMs - Date.now()) / 1000))
-        : current.remainingSeconds;
-      return { ...current, remainingSeconds, isPaused: true, endsAtMs: null };
+      return {
+        ...current,
+        remainingSeconds: secondsLeft(current.endsAtMs),
+        isPaused: true,
+        endsAtMs: null,
+      };
     });
   }, []);
 

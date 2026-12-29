@@ -46,29 +46,25 @@ export function Button({
   const { colors } = useTheme();
   const blocked = disabled || loading;
 
-  const surface: Record<ButtonVariant, { bg: string; fg: string; border: string; ripple: string }> = {
+  const surface: Record<ButtonVariant, { bg: string; fg: string; ripple: string }> = {
     primary: {
       bg: colors.primaryFill,
       fg: colors.onPrimaryFill,
-      border: 'transparent',
       ripple: colors.rippleOnFill,
     },
     secondary: {
       bg: colors.surfaceMuted,
       fg: colors.textPrimary,
-      border: 'transparent',
       ripple: colors.ripple,
     },
     ghost: {
       bg: 'transparent',
       fg: colors.primary,
-      border: 'transparent',
       ripple: colors.ripple,
     },
     destructive: {
       bg: colors.destructiveFill,
       fg: colors.onDestructiveFill,
-      border: 'transparent',
       ripple: colors.rippleOnFill,
     },
   };
@@ -94,8 +90,6 @@ export function Button({
           paddingVertical: space.md,
           borderRadius: radius.pill,
           backgroundColor: tone.bg,
-          borderWidth: tone.border === 'transparent' ? 0 : 1,
-          borderColor: tone.border,
           alignSelf: fullWidth ? 'stretch' : 'flex-start',
           opacity: blocked ? 0.45 : 1,
           overflow: 'hidden',

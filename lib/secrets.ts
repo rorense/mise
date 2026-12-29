@@ -28,12 +28,7 @@ export async function setAiApiKey(
   provider: AiProvider,
   key: string
 ): Promise<void> {
-  const trimmed = key.trim();
-  if (!trimmed) {
-    await deleteAiApiKey(provider);
-    return;
-  }
-  await SecureStore.setItemAsync(KEY_AI_API[provider], trimmed);
+  await SecureStore.setItemAsync(KEY_AI_API[provider], key.trim());
 }
 
 export async function deleteAiApiKey(provider: AiProvider): Promise<void> {

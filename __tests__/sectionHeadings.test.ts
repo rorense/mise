@@ -1,18 +1,5 @@
 import { isIngredientSectionHeading } from '@/domain/scaling';
-import type { Ingredient } from '@/types/recipe';
-
-function ingredient(overrides: Partial<Ingredient>): Ingredient {
-  return {
-    id: 'i1',
-    quantity: 0,
-    unit: null,
-    name: '',
-    scalable: false,
-    amountMode: 'exact',
-    sortOrder: 0,
-    ...overrides,
-  };
-}
+import { ingredient } from '@/test-utils/ingredient';
 
 describe('isIngredientSectionHeading', () => {
   it('honours the explicit flag regardless of shape', () => {

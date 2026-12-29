@@ -6,6 +6,7 @@ const OPENAI_MODEL = 'gpt-6.3-astra';
 
 export async function chatCompletion(
   apiKey: string,
+  system: string,
   messages: LlmMessage[]
 ): Promise<string> {
   const res = await fetchWithTimeout(
@@ -20,7 +21,7 @@ export async function chatCompletion(
         model: OPENAI_MODEL,
         // Reasoning models can reject `temperature`; effort is the control instead.
         reasoning_effort: 'high',
-        messages,
+        messages: [{ role: 'system', content: system }, ...messages],
       }),
     },
     LLM_TIMEOUT_MS

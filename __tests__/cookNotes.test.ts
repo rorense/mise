@@ -290,13 +290,13 @@ describe('applying suggestions', () => {
       cookedAt: RECIPE.createdAt,
       createdAt: RECIPE.createdAt,
     });
-    const adjustment = await createRecipeAdjustment({
+    const adjustmentId = await createRecipeAdjustment({
       recipeId: 'r1',
       cookLogId: 'log-1',
       suggestions: [{ id: 'x', ...suggestion(row) } as never],
     });
     await applyRecipeAdjustment({
-      adjustmentId: adjustment?.id ?? '',
+      adjustmentId: adjustmentId ?? '',
       selectedSuggestionIds: ['x'],
     });
     return (await getRecipeById('r1'))?.ingredients.find((i) => i.id === 'salt');

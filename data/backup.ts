@@ -9,12 +9,10 @@ import {
 } from '@/lib/secrets';
 
 /**
- * A photo travelling inside a backup. `path` is relative to the app's document
- * directory (`cook-photos/abc.jpg`) because the absolute prefix differs per
- * install — that prefix is exactly why a JSON-only backup could not move photos
- * between devices.
+ * A photo inside a backup. `path` is relative to the document directory
+ * (`cook-photos/abc.jpg`), so it does not depend on where a device keeps app files.
  */
-export type BackupPhoto = {
+type BackupPhoto = {
   path: string;
   data: string;
 };
@@ -26,7 +24,7 @@ export type BackupPayload = {
     appearance: 'system' | 'light' | 'dark' | null;
     unitsDisplay: 'compact';
   };
-  photos?: BackupPhoto[];
+  photos: BackupPhoto[];
   tables: {
     recipes: BackupRow[];
     ingredients: BackupRow[];
@@ -66,7 +64,7 @@ export type BackupSummary = {
   photos: number;
 };
 
-/** `file:///…/Documents/cook-photos/x.jpg` → `cook-photos/x.jpg`. */
+/** `file:///data/user/0/<package>/files/cook-photos/x.jpg` → `cook-photos/x.jpg`. */
 function toRelativeMediaPath(uri: string): string | null {
   for (const dir of MEDIA_DIRS) {
     const marker = `/${dir}/`;
@@ -361,7 +359,7 @@ export function inspectBackupJson(rawJson: string): {
         typeof payload.exportedAt === 'string' ? payload.exportedAt : 'unknown date',
       recipes: payload.tables.recipes.length,
       cookLogs: payload.tables.cook_logs.length,
-      photos: payload.photos?.length ?? 0,
+      photos: payload.photos.length,
     },
   };
 }
@@ -371,36 +369,10 @@ export async function restoreBackupPayload(
 ): Promise<{ restoredPhotos: number }> {
   const db = await getDatabase();
 
-  // `PRAGMA foreign_keys` is a documented no-op inside a transaction, so it has
-  // to be set before BEGIN or it silently does nothing and constraints stay on
-  // for the whole restore.
-  const photosByName = await restorePhotos(parsed.photos ?? []);
+  const photosByName = await restorePhotos(parsed.photos);
 
-  await db.execAsync('PRAGMA foreign_keys = OFF;');
-  try {
-    await restoreWithinTransaction(db, parsed, photosByName);
-  } finally {
-    await db.execAsync('PRAGMA foreign_keys = ON;');
-  }
-
-  if (
-    parsed.settings.appearance === 'light' ||
-    parsed.settings.appearance === 'dark' ||
-    parsed.settings.appearance === 'system'
-  ) {
-    await setAppearance(parsed.settings.appearance);
-  }
-  return { restoredPhotos: photosByName.size };
-}
-
-async function restoreWithinTransaction(
-  db: Awaited<ReturnType<typeof getDatabase>>,
-  parsed: BackupPayload,
-  photosByName: Map<string, string>
-): Promise<void> {
-  // Exclusive: restore rewrites every table, so it must not interleave with
-  // another writer. SQLite has no nested transactions, and a hand-rolled
-  // BEGIN IMMEDIATE would throw rather than wait.
+  // Exclusive: runs on its own connection, where foreign keys are off, so the
+  // order of the rows does not matter.
   await db.withExclusiveTransactionAsync(async (txn) => {
     for (const table of TABLES) {
       await txn.execAsync(`DELETE FROM ${table};`);
@@ -519,4 +491,10 @@ async function restoreWithinTransaction(
       );
     }
   });
+
+  const { appearance } = parsed.settings;
+  if (appearance === 'light' || appearance === 'dark' || appearance === 'system') {
+    await setAppearance(appearance);
+  }
+  return { restoredPhotos: photosByName.size };
 }

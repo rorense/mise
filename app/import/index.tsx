@@ -1,4 +1,4 @@
-import { AppDialog, type AppDialogAction } from '@/components/AppDialog';
+import { AppDialog, type AppDialogContent } from '@/components/AppDialog';
 import { Button, Screen, SegmentedControl, TextField } from '@/components/ui';
 import { describeAiUnavailable, getAiCredentials } from '@/lib/aiConfig';
 import { importFromManualText, importFromUrl } from '@/lib/import/pipeline';
@@ -16,22 +16,17 @@ import NetInfo from '@react-native-community/netinfo';
 import * as Clipboard from 'expo-clipboard';
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { ScrollView } from 'react-native';
 
 type ImportTab = 'url' | 'paste';
 
 export default function ImportScreen() {
   const router = useRouter();
-  const { scrollRef, scrollFocusedInputIntoView } = useKeyboardSafeScroll<ScrollView>();
+  const { scrollRef, scrollFocusedInputIntoView } = useKeyboardSafeScroll();
   const [url, setUrl] = useState('');
   const [batchText, setBatchText] = useState('');
   const [tab, setTab] = useState<ImportTab>('url');
   const [busy, setBusy] = useState(false);
-  const [dialog, setDialog] = useState<{
-    title: string;
-    message: string;
-    actions?: AppDialogAction[];
-  } | null>(null);
+  const [dialog, setDialog] = useState<AppDialogContent | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -85,14 +80,7 @@ export default function ImportScreen() {
     }
     const credentials = await getAiCredentials();
     if (!credentials.ok) {
-      const { title, message } = describeAiUnavailable(
-        credentials.reason,
-        credentials.provider
-      );
-      setDialog({
-        title,
-        message,
-      });
+      setDialog(describeAiUnavailable(credentials.reason, credentials.provider));
       return null;
     }
     return { provider: credentials.provider, key: credentials.apiKey };
@@ -137,13 +125,6 @@ export default function ImportScreen() {
 
   const runUrlImport = async () => {
     const trimmedUrl = url.trim();
-    if (!trimmedUrl) {
-      setDialog({
-        title: 'Missing URL',
-        message: 'Paste a recipe link first.',
-      });
-      return;
-    }
     try {
       new URL(trimmedUrl);
     } catch {
@@ -156,23 +137,12 @@ export default function ImportScreen() {
     await runImport((ai) => importFromUrl(trimmedUrl, ai.provider, ai.key));
   };
 
-  const runBatchPasteImport = async () => {
-    const trimmedText = batchText.trim();
-    if (!trimmedText) {
-      setDialog({
-        title: 'Missing text',
-        message: 'Paste recipe text before extracting.',
-      });
-      return;
-    }
-    await runImport((ai) =>
-      importFromManualText(trimmedText, ai.provider, ai.key, 'manual')
-    );
-  };
+  const runPasteImport = () =>
+    runImport((ai) => importFromManualText(batchText.trim(), ai.provider, ai.key));
 
   return (
     <Screen scroll scrollRef={scrollRef} header={{ title: 'Import', back: true }}>
-      <SegmentedControl<ImportTab>
+      <SegmentedControl
         value={tab}
         onChange={setTab}
         accessibilityLabel="Import source"
@@ -193,52 +163,45 @@ export default function ImportScreen() {
       />
 
       {tab === 'paste' ? (
-        <>
-          <TextField
-            accessibilityLabel="Recipe text to import"
-            hint="Paste a full recipe block — notes, article text, a caption, or a copied page — and AI will split it into ingredients and steps."
-            multiline
-            value={batchText}
-            onChangeText={setBatchText}
-            onFocus={scrollFocusedInputIntoView}
-            placeholder="Paste recipe text…"
-          />
-          <Button
-            label="Extract recipe"
-            size="lg"
-            fullWidth
-            icon="sparkles-outline"
-            loading={busy}
-            disabled={busy}
-            accessibilityLabel={busy ? 'Importing recipe' : 'Import pasted text'}
-            onPress={runBatchPasteImport}
-          />
-        </>
+        <TextField
+          accessibilityLabel="Recipe text to import"
+          hint="Paste a full recipe block — notes, article text, a caption, or a copied page — and AI will split it into ingredients and steps."
+          multiline
+          value={batchText}
+          onChangeText={setBatchText}
+          onFocus={scrollFocusedInputIntoView}
+          placeholder="Paste recipe text…"
+        />
       ) : (
-        <>
-          <TextField
-            accessibilityLabel="Recipe URL"
-            icon="link-outline"
-            value={url}
-            onChangeText={setUrl}
-            onFocus={scrollFocusedInputIntoView}
-            placeholder="https://…"
-            autoCapitalize="none"
-            autoCorrect={false}
-            keyboardType="url"
-          />
-          <Button
-            label="Extract recipe"
-            size="lg"
-            fullWidth
-            icon="sparkles-outline"
-            loading={busy}
-            disabled={busy}
-            accessibilityLabel={busy ? 'Importing recipe' : 'Import from this URL'}
-            onPress={runUrlImport}
-          />
-        </>
+        <TextField
+          accessibilityLabel="Recipe URL"
+          icon="link-outline"
+          value={url}
+          onChangeText={setUrl}
+          onFocus={scrollFocusedInputIntoView}
+          placeholder="https://…"
+          autoCapitalize="none"
+          autoCorrect={false}
+          keyboardType="url"
+        />
       )}
+
+      <Button
+        label="Extract recipe"
+        size="lg"
+        fullWidth
+        icon="sparkles-outline"
+        loading={busy}
+        disabled={!(tab === 'url' ? url : batchText).trim()}
+        accessibilityLabel={
+          busy
+            ? 'Importing recipe'
+            : tab === 'url'
+              ? 'Import from this URL'
+              : 'Import pasted text'
+        }
+        onPress={tab === 'url' ? runUrlImport : runPasteImport}
+      />
 
       <Button
         label="Enter manually instead"

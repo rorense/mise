@@ -14,18 +14,12 @@ const CLAUDE_MODEL = 'claude-opus-5-5';
  */
 export async function claudeCompletion(
   apiKey: string,
+  system: string,
   messages: LlmMessage[]
 ): Promise<string> {
   const client = new Anthropic({ apiKey, timeout: LLM_TIMEOUT_MS, maxRetries: 1 });
 
-  const system = messages
-    .filter((m) => m.role === 'system')
-    .map((m) => m.content)
-    .join('\n\n')
-    .trim();
-  const turns: Anthropic.Beta.BetaMessageParam[] = messages
-    .filter((m): m is LlmMessage & { role: 'user' | 'assistant' } => m.role !== 'system')
-    .map((m) => ({ role: m.role, content: m.content }));
+  const turns = [...messages];
   // The chat trims its history to the last 20 messages, which can leave an
   // assistant reply first; Claude requires the conversation to open with the user.
   while (turns.length > 0 && turns[0].role === 'assistant') turns.shift();
@@ -35,7 +29,7 @@ export async function claudeCompletion(
     response = await client.beta.messages.create({
       model: CLAUDE_MODEL,
       max_tokens: 16000,
-      ...(system ? { system } : {}),
+      system,
       messages: turns,
       output_config: { effort: 'high' },
       // If a safety classifier declines, the API retries on a suitable

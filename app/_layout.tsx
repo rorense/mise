@@ -3,7 +3,7 @@ import { configureGlobalNotificationHandler } from '@/lib/timerNotifications';
 import { StepTimerProvider } from '@/lib/ui/stepTimer';
 import { palette } from '@/theme/colors';
 import { ThemeProvider as AppThemeProvider, useTheme } from '@/theme/ThemeContext';
-import { fontFamily, space, typeScale } from '@/theme/tokens';
+import { radius, space, typeScale } from '@/theme/tokens';
 import {
   Archivo_300Light,
   Archivo_400Regular,
@@ -27,17 +27,10 @@ function ThemedStack() {
 
   return (
     <>
-      <StatusBar
-        style={resolved === 'dark' ? 'light' : 'dark'}
-        translucent={false}
-        backgroundColor={colors.background}
-      />
+      <StatusBar style={resolved === 'dark' ? 'light' : 'dark'} />
       <Stack
         screenOptions={{
           headerShown: false,
-          headerStyle: { backgroundColor: colors.surface },
-          headerTintColor: colors.textPrimary,
-          headerTitleStyle: { fontFamily: fontFamily.sansSemiBold },
           contentStyle: { backgroundColor: colors.background },
         }}
       >
@@ -67,11 +60,9 @@ function InitialLoadingScreen({ dark }: { dark: boolean }) {
     >
       <Image
         source={require('../assets/icon.png')}
-        style={{ width: 84, height: 84, borderRadius: 20 }}
+        style={{ width: 84, height: 84, borderRadius: radius.lg }}
       />
-      {/* Sizes from the type scale, but no `fontFamily`: this renders before
-          `useFonts` resolves, and naming a family that has not loaded yet
-          leaves the text blank on Android. */}
+      {/* No fontFamily: this can render before useFonts resolves. */}
       <Text
         style={{
           fontSize: typeScale.display.fontSize,
@@ -107,17 +98,9 @@ export default function RootLayout() {
   const [dbReady, setDbReady] = useState(false);
 
   useEffect(() => {
-    let cancelled = false;
     getDatabase()
       .catch(() => undefined)
-      .finally(() => {
-        if (!cancelled) {
-          setDbReady(true);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+      .finally(() => setDbReady(true));
   }, []);
 
   useEffect(() => {

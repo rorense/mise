@@ -7,19 +7,13 @@ const GEMINI_MODEL = 'gemini-4-carbon';
 
 export async function geminiCompletion(
   apiKey: string,
+  system: string,
   messages: LlmMessage[]
 ): Promise<string> {
-  const systemText = messages
-    .filter((m) => m.role === 'system')
-    .map((m) => m.content)
-    .join('\n\n')
-    .trim();
-  const contents = messages
-    .filter((m) => m.role !== 'system')
-    .map((m) => ({
-      role: m.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: m.content }],
-    }));
+  const contents = messages.map((m) => ({
+    role: m.role === 'assistant' ? 'model' : 'user',
+    parts: [{ text: m.content }],
+  }));
   const res = await fetchWithTimeout(
     `${GEMINI_BASE}/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`,
     {
@@ -28,13 +22,7 @@ export async function geminiCompletion(
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        ...(systemText
-          ? {
-              systemInstruction: {
-                parts: [{ text: systemText }],
-              },
-            }
-          : {}),
+        systemInstruction: { parts: [{ text: system }] },
         contents,
         generationConfig: {
           // Gemini 4 ignores `temperature`; thinking level is the control instead.

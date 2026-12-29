@@ -1,4 +1,4 @@
-import { Button, Chip, IconButton, ScreenLoading, Text } from '@/components/ui';
+import { Button, Chip, IconButton, Screen, ScreenLoading, Text } from '@/components/ui';
 import { pressedStyle, ripple } from '@/components/ui/press';
 import { getRecipeById } from '@/data/recipes';
 import { renderStepInstruction } from '@/domain/scaling';
@@ -8,7 +8,7 @@ import { useTheme } from '@/theme/ThemeContext';
 import { control, radius, space } from '@/theme/tokens';
 import type { Recipe } from '@/types/recipe';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -34,43 +34,31 @@ export default function CookModeScreen() {
 
   useEffect(() => {
     let cancelled = false;
-    void getRecipeById(String(id)).then((r) => {
-      if (!cancelled) setRecipe(r ?? null);
+    void getRecipeById(id).then((r) => {
+      if (!cancelled) setRecipe(r);
     });
     return () => {
       cancelled = true;
     };
   }, [id]);
 
-  const steps = useMemo(
-    () => (recipe ? [...recipe.steps].sort((a, b) => a.order - b.order) : []),
-    [recipe]
-  );
-
   if (recipe === undefined) return <ScreenLoading />;
 
   const close = () => (router.canGoBack() ? router.back() : router.replace('/'));
 
-  if (!recipe || steps.length === 0) {
+  if (!recipe || recipe.steps.length === 0) {
     return (
-      <View
-        style={{
-          flex: 1,
-          backgroundColor: colors.background,
-          alignItems: 'center',
-          justifyContent: 'center',
-          gap: space.lg,
-          padding: space.xxl,
-        }}
-      >
-        <Text variant="heading" style={{ textAlign: 'center' }}>
-          This recipe has no method steps yet
+      <Screen header={{ title: recipe ? 'No method steps' : 'Recipe not found', back: true }}>
+        <Text variant="body" tone="secondary">
+          {recipe
+            ? 'This recipe has no method steps yet.'
+            : 'This recipe may have been removed.'}
         </Text>
-        <Button label="Back to recipe" onPress={close} />
-      </View>
+      </Screen>
     );
   }
 
+  const { steps } = recipe;
   const servings = Number(servingsParam) > 0 ? Number(servingsParam) : recipe.baseServings;
   const step = steps[index];
   const isLast = index === steps.length - 1;
@@ -228,7 +216,7 @@ export default function CookModeScreen() {
               >
                 {presets.map((preset) => (
                   <Chip
-                    key={preset.key}
+                    key={preset.seconds}
                     label={`Start ${preset.label}`}
                     icon="timer-outline"
                     accessibilityLabel={`Start ${preset.label} timer`}
@@ -270,7 +258,6 @@ export default function CookModeScreen() {
           style={{ flex: 2, minHeight: control.xl }}
         />
       </View>
-
     </View>
   );
 }
@@ -281,7 +268,7 @@ export default function CookModeScreen() {
  */
 function TimerRing({ fraction, active }: { fraction: number; active: boolean }) {
   const { colors } = useTheme();
-  const lit = Math.round(Math.max(0, Math.min(1, fraction)) * TICKS);
+  const lit = Math.round(fraction * TICKS);
   return (
     <>
       {Array.from({ length: TICKS }, (_, i) => (

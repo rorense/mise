@@ -1,30 +1,18 @@
 import { Platform, type TextStyle, type ViewStyle } from 'react-native';
 
-/**
- * The single source of truth for every non-colour design decision.
- *
- * Before this existed the app used 18 distinct spacing values, 11 font sizes
- * and 12 border radii, all typed inline at each call site. Snapping everything
- * to these scales is what makes unrelated screens look like one app.
- */
+/** The single source of truth for every non-colour design decision. */
 
 /** 4pt-based spacing scale. Use these instead of raw numbers for padding, margin and gap. */
 export const space = {
   /** 2 — hairline nudges only */
   xxs: 2,
-  /** 4 */
   xs: 4,
-  /** 8 */
   sm: 8,
-  /** 12 */
   md: 12,
-  /** 16 — the default screen gutter */
+  /** 16 — gutter on the library, recipe and cooking screens; `Screen` uses `xl` */
   lg: 16,
-  /** 20 */
   xl: 20,
-  /** 24 */
   xxl: 24,
-  /** 32 */
   xxxl: 32,
 } as const;
 

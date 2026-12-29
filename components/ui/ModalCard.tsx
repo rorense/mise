@@ -44,7 +44,6 @@ export function ModalCard({
           // individually reachable; a Pressable otherwise collapses its
           // children into one node and hides them.
           accessible={false}
-          accessibilityViewIsModal
           onPress={() => undefined}
           style={{
             backgroundColor: colors.surface,

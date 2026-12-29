@@ -6,7 +6,7 @@ type ConfirmDialogProps = {
   visible: boolean;
   title: string;
   message: string;
-  confirmLabel?: string;
+  confirmLabel: string;
   cancelLabel?: string;
   destructive?: boolean;
   onConfirm: () => void;
@@ -17,7 +17,7 @@ export function ConfirmDialog({
   visible,
   title,
   message,
-  confirmLabel = 'Confirm',
+  confirmLabel,
   cancelLabel = 'Cancel',
   destructive = false,
   onConfirm,

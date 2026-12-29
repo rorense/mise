@@ -14,6 +14,7 @@ colors:
   primary-soft: "#F6E6DA"
   on-primary-soft: "#8F4419"
   destructive: "#D93025"
+  on-destructive-fill: "#FFFFFF"
   destructive-soft: "#FBE6E4"
   scrim: "rgba(0, 0, 0, 0.45)"
   image-chrome: "rgba(0, 0, 0, 0.45)"
@@ -147,7 +148,7 @@ components:
     height: "48px"
   button-destructive:
     backgroundColor: "{colors.destructive}"
-    textColor: "{colors.on-primary-fill}"
+    textColor: "{colors.on-destructive-fill}"
     typography: "{typography.button}"
     rounded: "{rounded.pill}"
     padding: "12px 16px"
@@ -271,7 +272,7 @@ A warm neutral ground with a single clay accent; everything else is tone.
 - **Cream** (`background`): the page ground on every screen and the body sheet laid over the recipe photo.
 - **White** (`surface`): cards, dialogs, the servings bar, the selected segment, pinned footers.
 - **Oat** (`surface-muted`): the sunken layer. Text fields, segmented-control tracks, secondary buttons, idle chips, surface icon buttons, and photo placeholders.
-- **Linen Line** (`border`) and **Stone Line** (`border-strong`): hairlines on dark-mode cards and dialogs, footer rules, completed-step segments and unrated stars.
+- **Linen Line** (`border`) and **Stone Line** (`border-strong`): hairlines on dark-mode raised surfaces, and in both modes on dialogs, level-0 cards and editable rows; footer rules, completed-step segments and unrated stars.
 - **Ink** (`text-primary`) and **Graphite** (`text-secondary`): body text and supporting text (counts, captions, placeholders, inactive segments).
 
 ### Semantic
@@ -283,9 +284,9 @@ A warm neutral ground with a single clay accent; everything else is tone.
 ### Named Rules
 **The One Accent Rule.** Clay is the only hue in the chrome. Star and flame are markers, not accents; they never fill a control or a surface.
 
-**The On-Token Rule.** Text on any fill uses its paired `on-*` token (`on-primary-fill`, `on-primary-soft`, `dark-on-destructive-fill`), never a literal white. White on the dark-mode accent is 3.2:1 and fails.
+**The On-Token Rule.** Text on any fill uses its paired `on-*` token (`on-primary-fill`, `on-primary-soft`, `dark-on-destructive-fill`), never a literal white. White on the dark-mode accent fails AA.
 
-**The Theme-Only Hex Rule.** Colour values live in `theme/colors.ts` and nowhere else; screens reference tokens.
+**The Theme-Only Hex Rule.** Colour values live in `theme/colors.ts` and nowhere else; screens reference tokens. The one exception is `FullscreenImageViewer`, which is black in both modes.
 
 ## Typography
 
@@ -342,7 +343,7 @@ A hybrid system with flat tonal layering as the default. The page is cream, sunk
 
 Soft, generous rounding. Every control a finger lands on is a full pill (999, not 9999, which overflows on some Android GPUs): buttons, chips, icon buttons, single-line fields, segment tracks and options, the servings bar, progress segments, timer ticks and step badges. Containers use 20 (cards, photo tiles, the lead card, dialogs, the suggestion panel, the active-timer bar, FABs). The recipe body sheet over its photo uses 28 on its top corners. Multiline fields and menu rows use 14. The 4 radius is reserved for the squared corner of a chat bubble.
 
-Photos are always clipped to their container's radius. Borders are 1px and appear only in dark mode, on outlined level-0 cards, or as a field's focus/error ring.
+Photos are always clipped to their container's radius. Borders are 1px. Raised surfaces get one only in dark mode, in place of the shadow. Dialogs, level-0 cards, editable rows and row or footer dividers have one in both modes, and fields use theirs as the focus/error ring.
 
 ## Components
 
@@ -365,7 +366,7 @@ Tactile, plain and wide: a pill with a semibold label and an optional leading ic
 - **State:** active swaps to clay tint with deep-clay text. Used for tags, filter options, the checklist toggle and timer presets.
 
 ### Segmented Control
-The one-of-N switch that replaced rows of filter chips. An oat pill track with 4 padding; the selected option is raised onto a white pill with level-1 elevation and a semibold label, and the others sit in graphite. An option icon stays clay in both states. It runs the library quick filters (All / Want to cook / Favourites) and the recipe sections.
+The one-of-N switch. An oat pill track with 4 padding; the selected option is raised onto a white pill with level-1 elevation and a semibold label, and the others sit in graphite. An option icon stays clay in both states. Used for filters, tabs and settings with a few fixed options.
 
 ### Cards / Containers
 - **Corner Style:** 20.
@@ -375,7 +376,7 @@ The one-of-N switch that replaced rows of filter chips. An oat pill track with 4
 - **Tappable cards** require an accessibility label and dim to 0.85 when pressed.
 
 ### Inputs / Fields
-- **Style:** oat fill, pill for single-line and 14 radius for multiline, 16 horizontal padding, body text, an optional 18 leading icon.
+- **Style:** oat fill, pill for single-line and 14 radius for multiline, 16 horizontal padding (12 when multiline), body text, an optional 18 leading icon.
 - **Focus:** the invisible 1px outline turns clay and the icon turns clay. The ring changes colour, never width, so text never shifts.
 - **Error:** outline turns red and the helper caption below becomes the error message.
 

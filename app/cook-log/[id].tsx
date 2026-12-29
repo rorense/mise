@@ -25,38 +25,35 @@ export default function CookLogScreen() {
 
   useEffect(() => {
     (async () => {
-      setData(await getCookLogById(String(id)));
+      setData(await getCookLogById(id));
     })();
   }, [id]);
 
   if (!data) {
-    return (
-      <ScreenLoading />
-    );
+    return <ScreenLoading />;
   }
 
   const { log, recipeTitle } = data;
-  const hasPhoto = Boolean(log.photoUri);
+  const { photoUri, rating } = log;
+  const hasPhoto = Boolean(photoUri);
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
-      {/* Floating rather than inline: with a photo present the arrow belongs on
-          top of it, and the button carries its own contrast backing there. */}
       <BackButton overImage={hasPhoto} />
       <ScrollView
         style={{ flex: 1 }}
         contentContainerStyle={{ paddingBottom: insets.bottom + space.xxxl }}
       >
-        {log.photoUri ? (
+        {photoUri ? (
           <Pressable
             accessibilityRole="imagebutton"
             accessibilityLabel="Cook photo"
             accessibilityHint="Opens the photo full screen"
-            onPress={() => setFullscreenImageUri(log.photoUri ?? null)}
+            onPress={() => setFullscreenImageUri(photoUri)}
             style={({ pressed }) => pressedStyle(pressed, 0.9)}
           >
             <Image
-              source={{ uri: log.photoUri }}
+              source={{ uri: photoUri }}
               style={{ width: '100%', height: HERO_HEIGHT }}
               resizeMode="cover"
             />
@@ -66,9 +63,7 @@ export default function CookLogScreen() {
         <View
           style={{
             padding: space.xl,
-            // Only clear the floating back button when there is no photo for it
-            // to sit on. The old layout padded unconditionally, leaving a band
-            // of dead space under every hero image.
+            // Without a photo, clear the floating back button.
             paddingTop: hasPhoto ? space.xl : insets.top + space.xxxl + space.xl,
             gap: space.md,
           }}
@@ -81,18 +76,18 @@ export default function CookLogScreen() {
             <Text variant="caption" tone="secondary">
               {new Date(log.cookedAt).toLocaleString()}
             </Text>
-            {typeof log.rating === 'number' ? (
+            {rating !== undefined ? (
               <View
                 accessible
-                accessibilityLabel={`Rated ${log.rating} out of 5`}
+                accessibilityLabel={`Rated ${rating} out of 5`}
                 style={{ flexDirection: 'row', alignItems: 'center', gap: space.xxs }}
               >
                 {[1, 2, 3, 4, 5].map((n) => (
                   <Ionicons
                     key={n}
-                    name={n <= (log.rating ?? 0) ? 'star' : 'star-outline'}
+                    name={n <= rating ? 'star' : 'star-outline'}
                     size={14}
-                    color={n <= (log.rating ?? 0) ? colors.star : colors.textSecondary}
+                    color={n <= rating ? colors.star : colors.textSecondary}
                   />
                 ))}
               </View>
@@ -115,7 +110,7 @@ export default function CookLogScreen() {
             icon="trash-outline"
             accessibilityLabel="Delete this cook log entry"
             onPress={() => setShowDeleteConfirm(true)}
-            style={{ marginTop: space.sm, alignSelf: 'flex-start' }}
+            style={{ marginTop: space.sm }}
           />
         </View>
       </ScrollView>

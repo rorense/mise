@@ -228,31 +228,19 @@ export function analyzeSourceMethod(content: string): {
 }
 
 function isVagueMethodStep(step: string): boolean {
-  const text = step.trim();
-  if (!text) return true;
-  if (
-    /\b(cook|bake|fry|simmer|boil|mix|stir)\s+until\s+(done|ready)\b/i.test(text)
-  ) {
-    return true;
-  }
-  if (/\b(as needed|as desired|to preference)\b/i.test(text)) {
-    return true;
-  }
-  return false;
+  return (
+    /\b(cook|bake|fry|simmer|boil|mix|stir)\s+until\s+(done|ready)\b/i.test(step) ||
+    /\b(as needed|as desired|to preference)\b/i.test(step)
+  );
 }
 
 function stepHasConcreteDetail(step: string): boolean {
-  const text = step.trim();
-  if (!text) return false;
-  if (/\d/.test(text)) return true;
-  if (
+  return (
+    /\d/.test(step) ||
     /\b(minute|minutes|hour|hours|second|seconds|°c|celsius|fahrenheit|°f|oven|preheat|low(?:\s|-)?heat|medium(?:\s|-)?heat|high(?:\s|-)?heat|simmer|boil|golden|browned|brown|translucent|thickened|softened|fragrant|tender|crisp|al dente|sear|shred|drain)\b/i.test(
-      text
+      step
     )
-  ) {
-    return true;
-  }
-  return false;
+  );
 }
 
 export function stepsAreDetailedEnough(
@@ -276,14 +264,14 @@ export function stepsAreDetailedEnough(
     return false;
   }
   const nonVagueCount = instructions.filter((line) => !isVagueMethodStep(line)).length;
-  if (nonVagueCount < Math.max(1, Math.ceil(instructions.length * 0.7))) {
+  if (nonVagueCount < Math.ceil(instructions.length * 0.7)) {
     return false;
   }
   const concreteCount = instructions.filter(stepHasConcreteDetail).length;
   if (instructions.length === 1) {
     return concreteCount === 1 && countWords(instructions[0]) >= 10;
   }
-  return concreteCount >= Math.max(1, Math.ceil(instructions.length * 0.34));
+  return concreteCount >= Math.ceil(instructions.length * 0.34);
 }
 
 /** Throws an error that says what is wrong with the reply, worded for the model. */
@@ -344,7 +332,6 @@ export async function extractRecipeFromText(
   const content = payload.content.slice(0, MAX_SOURCE_CHARS);
   const { hasSubstantialMethod } = analyzeSourceMethod(content);
   const request: LlmMessage[] = [
-    { role: 'system', content: SYSTEM },
     {
       role: 'user',
       content: `Source type: ${payload.sourceType}
@@ -362,7 +349,7 @@ ${content}`,
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
     let raw: string;
     try {
-      raw = await llmCompletion(provider, apiKey, messages);
+      raw = await llmCompletion(provider, apiKey, SYSTEM, messages);
     } catch (error) {
       if (fallback) break;
       throw error;

@@ -4,7 +4,7 @@ import {
   parseRecipeJson,
   stepsAreDetailedEnough,
 } from '@/lib/import/extract';
-import { llmCompletion, type LlmMessage } from '@/lib/llm';
+import { llmCompletion } from '@/lib/llm';
 import type { Step } from '@/types/recipe';
 
 jest.mock('@/lib/llm', () => ({
@@ -229,7 +229,7 @@ describe('import method validation', () => {
   it('detects substantial method text in pasted recipes', () => {
     const analysis = analyzeSourceMethod(BRISKET_SOURCE);
     expect(analysis.hasSubstantialMethod).toBe(true);
-    expect(analysis.numberedStepCount).toBeGreaterThanOrEqual(6);
+    expect(analysis.numberedStepCount).toBe(6);
   });
 
   it('accepts condensed model steps when the source method is substantial', () => {
@@ -275,7 +275,7 @@ describe('extractRecipeFromText', () => {
     'Cook on low for 8 hours until tender.'
   );
   const UNMATCHED = steps('Add {{qty_1}} g flour and simmer for 10 minutes until it thickens.');
-  const lastRequest = () => complete.mock.calls.at(-1)?.[2] as LlmMessage[];
+  const lastRequest = () => complete.mock.calls.at(-1)?.[3] ?? [];
 
   beforeEach(() => complete.mockReset());
 
@@ -284,21 +284,16 @@ describe('extractRecipeFromText', () => {
     complete.mockResolvedValueOnce(bad).mockResolvedValueOnce(reply({ steps: GOOD_STEPS }));
 
     await expect(run(BRISKET_SOURCE)).resolves.toMatchObject({ title: 'Simple Soup' });
-    expect(lastRequest().map((message) => message.role)).toEqual([
-      'system',
-      'user',
-      'assistant',
-      'user',
-    ]);
-    expect(lastRequest()[2].content).toBe(bad);
-    expect(lastRequest()[3].content).toContain('Ingredient 1 ("basil"): quantity "some"');
+    expect(lastRequest().map((message) => message.role)).toEqual(['user', 'assistant', 'user']);
+    expect(lastRequest()[1].content).toBe(bad);
+    expect(lastRequest()[2].content).toContain('Ingredient 1 ("basil"): quantity "some"');
   });
 
   it('retries a step placeholder that has no amount, then keeps the recipe', async () => {
     complete.mockResolvedValue(reply({ steps: UNMATCHED }));
     const recipe = await run(BRISKET_SOURCE);
     expect(complete).toHaveBeenCalledTimes(3);
-    expect(lastRequest()[3].content).toContain('Step 1 uses {{qty_1}}');
+    expect(lastRequest()[2].content).toContain('Step 1 uses {{qty_1}}');
     expect(recipe.steps).toHaveLength(1);
   });
 
@@ -314,7 +309,7 @@ describe('extractRecipeFromText', () => {
     await expect(run('Tomato salad\nToss it all together.')).resolves.toMatchObject({
       steps: [{ instruction: 'Toss it all together.' }],
     });
-    expect(lastRequest()[3].content).toContain('Do not add any that are not there');
+    expect(lastRequest()[2].content).toContain('Do not add any that are not there');
   });
 
   it('refuses a brief method when the source has a full one', async () => {

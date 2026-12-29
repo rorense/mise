@@ -1,6 +1,6 @@
 import { typeScale, type TextVariant } from '@/theme/tokens';
 import { useTheme } from '@/theme/ThemeContext';
-import { Text as RNText, type TextProps as RNTextProps, type TextStyle } from 'react-native';
+import { Text as RNText, type TextProps as RNTextProps } from 'react-native';
 
 export type TextTone =
   | 'primary'
@@ -9,19 +9,14 @@ export type TextTone =
   | 'onAccent'
   | 'onAccentSoft'
   | 'destructive'
-  | 'onDestructive'
-  | 'onImage'
-  | 'inherit';
+  | 'onImage';
 
 export type TextProps = RNTextProps & {
   variant?: TextVariant;
   tone?: TextTone;
 };
 
-/**
- * Replaces the `fontFamily` + `fontSize` + `color` triple that was retyped at
- * roughly 150 call sites. Pick a role, not a size.
- */
+/** Pick a role, not a size. */
 export function Text({
   variant = 'body',
   tone = 'primary',
@@ -30,21 +25,15 @@ export function Text({
 }: TextProps) {
   const { colors } = useTheme();
 
-  const toneStyle: TextStyle =
-    tone === 'inherit'
-      ? {}
-      : {
-          color: {
-            primary: colors.textPrimary,
-            secondary: colors.textSecondary,
-            accent: colors.primary,
-            onAccent: colors.onPrimaryFill,
-            onAccentSoft: colors.onPrimarySoft,
-            destructive: colors.destructive,
-            onDestructive: colors.onDestructiveFill,
-            onImage: colors.onImage,
-          }[tone],
-        };
+  const color = {
+    primary: colors.textPrimary,
+    secondary: colors.textSecondary,
+    accent: colors.primary,
+    onAccent: colors.onPrimaryFill,
+    onAccentSoft: colors.onPrimarySoft,
+    destructive: colors.destructive,
+    onImage: colors.onImage,
+  }[tone];
 
-  return <RNText {...rest} style={[typeScale[variant], toneStyle, style]} />;
+  return <RNText {...rest} style={[typeScale[variant], { color }, style]} />;
 }

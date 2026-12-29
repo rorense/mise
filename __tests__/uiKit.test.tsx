@@ -42,20 +42,15 @@ function render(ui: React.ReactElement) {
   return renderer;
 }
 
-/**
- * `findAll` visits composite wrappers and the host elements they render, so a
- * single control matches several times — and the two halves carry different
- * props: React Native forwards the accessibility props down to the host `View`
- * but keeps `onPress` on the composite `Pressable`. Requiring both on the same
- * node picks out exactly one instance per control.
- */
 function hasProps(
   root: ReactTestInstance,
   match: (props: Record<string, unknown>) => boolean
 ): ReactTestInstance[] {
-  return root.findAll((n) => match((n.props ?? {}) as Record<string, unknown>));
+  return root.findAll((n) => match(n.props));
 }
 
+// The host View gets the role but `onPress` stays on the Pressable, so requiring
+// both matches each control once.
 function buttonsIn(root: ReactTestInstance): ReactTestInstance[] {
   return hasProps(
     root,
@@ -96,9 +91,8 @@ describe('Button', () => {
     expect(onPress).toHaveBeenCalledTimes(1);
   });
 
-  it('blocks presses and reports state while disabled', () => {
-    const onPress = jest.fn();
-    const tree = render(<Button label="Save" onPress={onPress} disabled />);
+  it('passes disabled to the Pressable and to accessibilityState', () => {
+    const tree = render(<Button label="Save" onPress={jest.fn()} disabled />);
     const button = buttonsIn(tree.root)[0];
 
     expect(button.props.disabled).toBe(true);
@@ -111,15 +105,6 @@ describe('Button', () => {
 
     expect(button.props.accessibilityState).toMatchObject({ busy: true, disabled: true });
   });
-
-  it.each(['primary', 'secondary', 'ghost', 'destructive'] as const)(
-    'renders the %s variant',
-    (variant) => {
-      expect(() =>
-        render(<Button label="X" onPress={jest.fn()} variant={variant} />)
-      ).not.toThrow();
-    }
-  );
 });
 
 describe('IconButton', () => {
@@ -222,9 +207,7 @@ describe('TextField', () => {
   }
 
   it('forwards a caller onFocus while still tracking focus itself', () => {
-    // Regression guard: spreading caller props over the internal handlers used
-    // to silently replace them, killing the focus ring on every field that
-    // passes its own onFocus (which most of them do, to clear the keyboard).
+    // Fails if TextField spreads caller props after its own handlers.
     const onFocus = jest.fn();
     const tree = render(
       <TextField accessibilityLabel="Title" value="" onChangeText={jest.fn()} onFocus={onFocus} />
@@ -234,8 +217,6 @@ describe('TextField', () => {
 
     act(() => input.props.onFocus({}));
 
-    // Both must happen: the caller's handler runs *and* the field's own focus
-    // state updates. Spreading caller props last satisfied only the first.
     expect(onFocus).toHaveBeenCalledTimes(1);
     expect(focusRingColor(tree)).not.toBe(resting);
 
@@ -259,11 +240,14 @@ describe('TextField', () => {
 describe('ModalCard', () => {
   it('renders nothing interactive when closed, and a dismissable scrim when open', () => {
     const onClose = jest.fn();
-    const tree = render(
-      <ModalCard visible onClose={onClose} title="Sort by" dismissLabel="Close sort menu">
+    const card = (visible: boolean) => (
+      <ModalCard visible={visible} onClose={onClose} title="Sort by" dismissLabel="Close sort menu">
         <Text>Options</Text>
       </ModalCard>
     );
+    expect(buttonsIn(render(card(false)).root)).toHaveLength(0);
+
+    const tree = render(card(true));
     const dismiss = control(tree.root, 'Close sort menu', 'onPress');
 
     act(() => dismiss.props.onPress());

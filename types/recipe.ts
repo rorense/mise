@@ -82,14 +82,12 @@ export interface RecipeAdjustment {
   status: RecipeAdjustmentStatus;
   suggestions: RecipeAdjustmentSuggestion[];
   createdAt: string;
-  appliedAt?: string;
 }
 
 export interface RecipeVersion {
   id: string;
   recipeId: string;
   label: string;
-  snapshotJson: string;
   createdAt: string;
 }
 
@@ -100,6 +98,8 @@ export interface Recipe {
   sourceType: SourceType;
   mainImageUri?: string;
   baseServings: number;
+  /** The serving count last chosen on the recipe page. Read-only: saving a recipe ignores it. */
+  lastServings?: number;
   isFavorite: boolean;
   wantToCook: boolean;
   isArchived: boolean;

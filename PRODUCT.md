@@ -20,7 +20,7 @@ The recipe is a living document shaped by the cook log: each cook is logged with
 
 ## Operating Context
 
-- Import from URL, YouTube, Instagram or pasted text (AI extraction), or enter manually.
+- Import from a web page or pasted text (AI extraction), or enter manually.
 - Library: search with operators (`has:chicken no:nuts mins<30`), sort, filters (favourites, want to cook, never cooked, archived), tags and cuisine, grid or list.
 - Recipe: servings scaling, ingredient checklist mode, reading mode, method with step timers, recipe-scoped cooking assistant chat, cook journal.
 - Cook log: date, photo, notes, rating; drives adjustment suggestions and recipe versions.
@@ -29,9 +29,9 @@ The recipe is a living document shaped by the cook log: each cook is logged with
 ## Capabilities and Constraints
 
 - Expo SDK 54 / React Native, Android only.
-- Metric units only in stored data.
+- Stored data is metric, plus cup, tsp, tbsp and pinch kept as written. No oz, lb, fl oz or °F.
 - Light and dark appearance modes, both must keep working.
-- UI built from `components/ui` with tokens in `theme/` (see `.cursorrules`).
+- UI built from `components/ui` with tokens in `theme/` (see `DESIGN.md`).
 
 ## Brand Commitments
 

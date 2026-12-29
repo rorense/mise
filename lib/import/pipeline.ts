@@ -2,7 +2,7 @@ import { fetchWithTimeout, WEB_TIMEOUT_MS } from '@/lib/http';
 import { extractJsonLdRecipe, htmlToText } from '@/lib/import/jsonLd';
 import { extractRecipeFromText } from '@/lib/import/extract';
 import type { AiProvider } from '@/lib/secrets';
-import type { Recipe, SourceType } from '@/types/recipe';
+import type { Recipe } from '@/types/recipe';
 
 export async function importFromUrl(
   url: string,
@@ -41,11 +41,10 @@ export async function importFromUrl(
 export async function importFromManualText(
   text: string,
   provider: AiProvider,
-  apiKey: string,
-  sourceType: SourceType
+  apiKey: string
 ): Promise<Omit<Recipe, 'cookLogs'>> {
   return extractRecipeFromText(provider, apiKey, {
-    sourceType,
+    sourceType: 'manual',
     sourceUrl: '',
     content: text,
   });

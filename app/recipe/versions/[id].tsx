@@ -15,10 +15,10 @@ export default function RecipeVersionsScreen() {
   const router = useRouter();
   const [versions, setVersions] = useState<RecipeVersion[]>([]);
   const [busyVersionId, setBusyVersionId] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<{ title: string; message: string } | null>(null);
+  const [restoreFailed, setRestoreFailed] = useState(false);
 
   const load = useCallback(async () => {
-    const rows = await listRecipeVersions(String(id));
+    const rows = await listRecipeVersions(id);
     setVersions(rows);
   }, [id]);
 
@@ -48,7 +48,7 @@ export default function RecipeVersionsScreen() {
             </Text>
           </View>
           <Button
-            label={busyVersionId === version.id ? 'Restoring…' : 'Restore this version'}
+            label="Restore this version"
             variant="secondary"
             icon="arrow-undo-outline"
             loading={busyVersionId === version.id}
@@ -63,10 +63,7 @@ export default function RecipeVersionsScreen() {
                 if (router.canGoBack()) router.back();
                 else router.replace(`/recipe/${version.recipeId}`);
               } else {
-                setDialog({
-                  title: 'Restore failed',
-                  message: 'This version could not be restored.',
-                });
+                setRestoreFailed(true);
               }
             }}
           />
@@ -74,10 +71,10 @@ export default function RecipeVersionsScreen() {
       ))}
 
       <AppDialog
-        visible={dialog !== null}
-        title={dialog?.title ?? ''}
-        message={dialog?.message ?? ''}
-        onClose={() => setDialog(null)}
+        visible={restoreFailed}
+        title="Restore failed"
+        message="This version could not be restored."
+        onClose={() => setRestoreFailed(false)}
       />
     </Screen>
   );

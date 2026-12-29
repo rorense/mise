@@ -66,13 +66,6 @@
     "jest-expo": "~54.0.17",
     "typescript": "~5.9.2"
   },
-  "expo": {
-    "doctor": {
-      "appConfigFieldsNotSyncedCheck": {
-        "enabled": false
-      }
-    }
-  },
   "jest": {
     "preset": "jest-expo",
     "testMatch": [

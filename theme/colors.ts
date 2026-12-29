@@ -5,10 +5,11 @@ export type AppearanceMode = 'light' | 'dark' | 'system';
  * TypeScript fails the build if a mode is missing a token, which is what stops
  * "just this once" hex literals from creeping back into screens.
  *
- * Contrast: every foreground/background pairing below meets WCAG AA (4.5:1)
- * for normal-size text. The `on*` tokens exist because that is not automatic —
- * white on the dark-mode accent was only 3.2:1, and white on the dark-mode
- * destructive colour was 2.3:1.
+ * Contrast: the pairs listed in __tests__/theme.test.ts meet WCAG AA (4.5:1) for
+ * normal-size text. In light mode `primary`, `destructive` and `textSecondary`
+ * fail as text on the soft tints, as do `primary` and `destructive` on
+ * `surfaceMuted`. The `on*` tokens exist because white fails on both
+ * dark-mode fills (2.45:1 and 2.3:1).
  */
 export type ThemeColors = {
   /** Page background. */
@@ -31,7 +32,7 @@ export type ThemeColors = {
   primaryFill: string;
   /** Text and icons drawn on `primaryFill`. */
   onPrimaryFill: string;
-  /** Tinted background for selected chips and rows. Replaces the old `primary + '22'`. */
+  /** Tinted background for selected chips and rows. */
   primarySoft: string;
   /** Text and icons drawn on `primarySoft`. */
   onPrimarySoft: string;
@@ -73,8 +74,7 @@ export const palette: Record<'light' | 'dark', ThemeColors> = {
     textPrimary: '#1A1A1A',
     textSecondary: '#6B6B6B',
 
-    // 4.8:1 on the page background and 5.1:1 on white — a shade deeper than the
-    // original #C4622D, which sat at 4.1:1 and failed AA under white labels.
+    // 4.8:1 on the page background, 5.1:1 on white.
     primary: '#B05426',
     primaryFill: '#B05426',
     onPrimaryFill: '#FFFFFF',
@@ -108,10 +108,8 @@ export const palette: Record<'light' | 'dark', ThemeColors> = {
     textPrimary: '#F2F0EC',
     textSecondary: '#A8A7A2',
 
-    // Dark mode inverts which half of the pair carries the light: the accent is
-    // bright enough to read on the page (7.6:1) and filled controls take dark
-    // text on top (7.2:1). White on an orange fill cannot reach AA at any
-    // usable saturation.
+    // The accent has to be bright to read on a dark page (7.6:1), so filled
+    // controls take dark text (7.2:1).
     primary: '#E59254',
     primaryFill: '#E59254',
     onPrimaryFill: '#23150A',

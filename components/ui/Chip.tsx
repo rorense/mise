@@ -14,11 +14,7 @@ export type ChipProps = {
   style?: StyleProp<ViewStyle>;
 };
 
-/**
- * Selectable pill: a tonal fill with no outline. Active swaps to the solid
- * `primarySoft` token rather than the old `colors.primary + '22'` trick, which
- * rendered as a near-invisible smudge in dark mode.
- */
+/** Selectable pill: a tonal fill with no outline. */
 export function Chip({
   label,
   active = false,

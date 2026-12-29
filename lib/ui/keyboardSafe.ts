@@ -5,8 +5,8 @@ import {
   TextInput,
 } from 'react-native';
 
-export function useKeyboardSafeScroll<T extends ScrollView>() {
-  const scrollRef = useRef<T>(null);
+export function useKeyboardSafeScroll() {
+  const scrollRef = useRef<ScrollView>(null);
 
   const scrollFocusedInputIntoView = () => {
     requestAnimationFrame(() => {

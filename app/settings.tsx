@@ -33,7 +33,6 @@ import {
   type AiProvider,
 } from '@/lib/secrets';
 import { AI_PROVIDER_LABEL } from '@/lib/aiConfig';
-import type { AppearanceMode } from '@/theme/colors';
 import { useTheme } from '@/theme/ThemeContext';
 import { space } from '@/theme/tokens';
 import * as DocumentPicker from 'expo-document-picker';
@@ -86,21 +85,16 @@ export default function SettingsScreen() {
 
   // Reads and validates the file, then hands off to the confirmation dialog.
   // Nothing is written until the user confirms.
-  const pickBackupToRestore = useCallback(async () => {
+  const pickBackupToRestore = async () => {
     try {
       const selected = await DocumentPicker.getDocumentAsync({
         type: 'application/json',
-        multiple: false,
         copyToCacheDirectory: true,
       });
       if (selected.canceled) return;
-      const file = selected.assets[0];
-      if (!file?.uri) {
-        throw new Error('No file selected');
-      }
       let rawBackup: string;
       try {
-        rawBackup = readBackupFile(file.uri);
+        rawBackup = readBackupFile(selected.assets[0].uri);
       } catch {
         setDialog({
           title: 'Could not open backup',
@@ -119,9 +113,9 @@ export default function SettingsScreen() {
           'That file is not a valid Mise en backup. Nothing has been changed.',
       });
     }
-  }, []);
+  };
 
-  const applyPendingRestore = useCallback(async () => {
+  const applyPendingRestore = async () => {
     if (!pendingRestore || isRestoring) return;
     const { payload, summary } = pendingRestore;
     setPendingRestore(null);
@@ -153,21 +147,14 @@ export default function SettingsScreen() {
     } finally {
       setIsRestoring(false);
     }
-  }, [pendingRestore, isRestoring, load, setMode]);
+  };
 
-  const exportBackup = useCallback(async () => {
+  const exportBackup = async () => {
     try {
-      // Cache, not documents: the OS reclaims this, and it no longer
-      // inflates the storage figure shown above.
-      const cacheDir = FileSystem.cacheDirectory ?? FileSystem.documentDirectory;
-      if (!cacheDir) {
-        throw new Error('Storage directory unavailable');
-      }
-      const backupPath = `${cacheDir}mise-backup-${Date.now()}.json`;
+      // Cache, not documents: the OS reclaims it and it stays out of the storage figure.
+      const backupPath = `${FileSystem.cacheDirectory}mise-backup-${Date.now()}.json`;
       const { skippedPhotos } = await exportBackupToFile(backupPath);
-      if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(backupPath);
-      }
+      await Sharing.shareAsync(backupPath);
       setDialog({
         title: 'Backup ready',
         message:
@@ -184,7 +171,7 @@ export default function SettingsScreen() {
         message: 'Could not export backup on this device.',
       });
     }
-  }, []);
+  };
 
   const providerName = AI_PROVIDER_LABEL[aiProvider];
 
@@ -226,7 +213,7 @@ export default function SettingsScreen() {
 
           <View style={{ gap: space.sm }}>
             <Text variant="label">Provider</Text>
-            <SegmentedControl<AiProvider>
+            <SegmentedControl
               value={aiProvider}
               accessibilityLabel="AI provider"
               options={[
@@ -298,7 +285,7 @@ export default function SettingsScreen() {
       </Section>
 
       <Section title="Appearance">
-        <SegmentedControl<AppearanceMode>
+        <SegmentedControl
           value={mode}
           accessibilityLabel="Appearance"
           onChange={(m) => void setMode(m)}
@@ -330,7 +317,6 @@ export default function SettingsScreen() {
             variant="secondary"
             fullWidth
             icon="sparkles-outline"
-            accessibilityLabel="Clean up unused photos"
             accessibilityHint="Deletes photo files no longer attached to any recipe or cook log"
             onPress={async () => {
               const result = await cleanupUnusedMediaFiles();
@@ -340,7 +326,7 @@ export default function SettingsScreen() {
                 message:
                   result.deletedCount === 0
                     ? 'No unused photos found.'
-                    : `Removed ${result.deletedCount} unused photo${result.deletedCount === 1 ? '' : 's'}.`,
+                    : `Removed ${formatCount(result.deletedCount, 'unused photo')}.`,
               });
             }}
           />
@@ -357,16 +343,14 @@ export default function SettingsScreen() {
             variant="secondary"
             fullWidth
             icon="share-outline"
-            accessibilityLabel="Export backup"
             accessibilityHint="Creates a backup file and opens the share sheet"
             onPress={exportBackup}
           />
           <Button
-            label={isRestoring ? 'Restoring…' : 'Upload backup and restore'}
+            label="Upload backup and restore"
             fullWidth
             icon="cloud-upload-outline"
             loading={isRestoring}
-            disabled={isRestoring}
             accessibilityLabel="Choose a backup file to restore"
             accessibilityHint="Replaces all recipes on this device. You will be asked to confirm first."
             onPress={pickBackupToRestore}
@@ -407,9 +391,7 @@ export default function SettingsScreen() {
         }
         confirmLabel="Replace everything"
         cancelLabel="Keep my recipes"
-        onConfirm={() => {
-          void applyPendingRestore();
-        }}
+        onConfirm={applyPendingRestore}
         onCancel={() => setPendingRestore(null)}
       />
       <AppDialog

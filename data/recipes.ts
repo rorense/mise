@@ -2,6 +2,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { getDatabase } from '@/db/client';
 import { canApplySuggestion } from '@/domain/adjustments';
 import { newId } from '@/lib/id';
+import { MEDIA_DIRS } from '@/lib/media';
 import { findDurations } from '@/lib/stepTimers';
 import type {
   CookLog,
@@ -83,11 +84,9 @@ type RecipeVersionRow = {
   created_at: string;
 };
 
-type QueuedAiActionType = 'cook_log_adjustment';
-
 type QueuedAiActionRow = {
   id: string;
-  action_type: QueuedAiActionType;
+  action_type: 'cook_log_adjustment';
   payload_json: string;
   created_at: string;
   attempts: number;
@@ -102,7 +101,7 @@ function mapIngredient(r: IngredientRow): Ingredient {
     name: r.name,
     notes: r.notes ?? undefined,
     scalable: r.scalable !== 0,
-    amountMode: r.amount_mode ?? 'exact',
+    amountMode: r.amount_mode,
     isSectionHeading: r.is_section_heading === 1,
     sortOrder: r.sort_order,
   };
@@ -154,16 +153,14 @@ function mapRecipeAdjustment(r: RecipeAdjustmentRow): RecipeAdjustment {
     status: r.status,
     suggestions: parseRecipeAdjustmentSuggestions(r.suggestions_json),
     createdAt: r.created_at,
-    appliedAt: r.applied_at ?? undefined,
   };
 }
 
-function mapRecipeVersion(r: RecipeVersionRow): RecipeVersion {
+function mapRecipeVersion(r: Omit<RecipeVersionRow, 'snapshot_json'>): RecipeVersion {
   return {
     id: r.id,
     recipeId: r.recipe_id,
     label: r.label,
-    snapshotJson: r.snapshot_json,
     createdAt: r.created_at,
   };
 }
@@ -182,19 +179,11 @@ async function loadTagsForRecipe(
   return rows.map((r) => r.name);
 }
 
-/** SQLite's default host-parameter ceiling is 999; stay well inside it. */
-const SQL_PARAM_CHUNK = 500;
-
-/** Snapshots kept per recipe before the oldest are dropped. */
+/**
+ * Each version is a full copy of the recipe and goes into every backup, so only
+ * the newest are kept.
+ */
 const MAX_VERSIONS_PER_RECIPE = 20;
-
-function chunk<T>(items: T[], size: number): T[][] {
-  const out: T[][] = [];
-  for (let i = 0; i < items.length; i += size) {
-    out.push(items.slice(i, i + size));
-  }
-  return out;
-}
 
 /** Step text for many recipes at once, for the `mins<n` search filter. */
 async function loadStepInstructionsForRecipes(
@@ -202,20 +191,17 @@ async function loadStepInstructionsForRecipes(
   recipeIds: string[]
 ): Promise<Map<string, string[]>> {
   const byRecipe = new Map<string, string[]>();
-  for (const ids of chunk(recipeIds, SQL_PARAM_CHUNK)) {
-    const placeholders = ids.map(() => '?').join(',');
-    const rows = await db.getAllAsync<{ recipe_id: string; instruction: string }>(
-      `SELECT recipe_id, instruction
-       FROM steps
-       WHERE recipe_id IN (${placeholders})
-       ORDER BY order_idx, id`,
-      ids
-    );
-    for (const row of rows) {
-      const existing = byRecipe.get(row.recipe_id);
-      if (existing) existing.push(row.instruction);
-      else byRecipe.set(row.recipe_id, [row.instruction]);
-    }
+  const rows = await db.getAllAsync<{ recipe_id: string; instruction: string }>(
+    `SELECT recipe_id, instruction
+     FROM steps
+     WHERE recipe_id IN (${recipeIds.map(() => '?').join(',')})
+     ORDER BY order_idx, id`,
+    recipeIds
+  );
+  for (const row of rows) {
+    const existing = byRecipe.get(row.recipe_id);
+    if (existing) existing.push(row.instruction);
+    else byRecipe.set(row.recipe_id, [row.instruction]);
   }
   return byRecipe;
 }
@@ -234,23 +220,8 @@ async function deleteOrphanTags(db: SQLite.SQLiteDatabase): Promise<void> {
 }
 
 function toDraft(recipe: Recipe): Omit<Recipe, 'cookLogs'> {
-  const { cookLogs: _cookLogs, ...draft } = recipe;
+  const { cookLogs: _cookLogs, lastServings: _lastServings, ...draft } = recipe;
   return draft;
-}
-
-async function isUriReferenced(
-  db: SQLite.SQLiteDatabase,
-  uri: string
-): Promise<boolean> {
-  const recipeMain = await db.getFirstAsync<{ c: number }>(
-    'SELECT COUNT(*) as c FROM recipes WHERE main_image_uri = ?',
-    [uri]
-  );
-  const cookPhoto = await db.getFirstAsync<{ c: number }>(
-    'SELECT COUNT(*) as c FROM cook_logs WHERE photo_uri = ?',
-    [uri]
-  );
-  return (recipeMain?.c ?? 0) > 0 || (cookPhoto?.c ?? 0) > 0;
 }
 
 async function deleteUriIfUnreferenced(
@@ -258,25 +229,20 @@ async function deleteUriIfUnreferenced(
   uri: string | null | undefined
 ): Promise<void> {
   if (!uri) return;
-  const stillReferenced = await isUriReferenced(db, uri);
-  if (stillReferenced) return;
+  const row = await db.getFirstAsync<{ used: number }>(
+    `SELECT EXISTS (SELECT 1 FROM recipes WHERE main_image_uri = ?)
+         OR EXISTS (SELECT 1 FROM cook_logs WHERE photo_uri = ?) AS used`,
+    [uri, uri]
+  );
+  if (row?.used) return;
   try {
-    const info = await FileSystem.getInfoAsync(uri);
-    if (info.exists) {
-      await FileSystem.deleteAsync(uri);
-    }
+    await FileSystem.deleteAsync(uri, { idempotent: true });
   } catch {
-    /* ignore */
+    // "Clean up unused photos" in Settings removes a file left behind here.
   }
 }
 
-type PendingVersionSnapshot = {
-  id: string;
-  recipeId: string;
-  label: string;
-  snapshotJson: string;
-  createdAt: string;
-};
+type PendingVersionSnapshot = RecipeVersion & { snapshotJson: string };
 
 /**
  * Reads the current recipe so a snapshot can be written later. Deliberately
@@ -303,15 +269,12 @@ async function writeRecipeVersionSnapshot(
   db: SQLite.SQLiteDatabase,
   snapshot: PendingVersionSnapshot
 ): Promise<void> {
-  const { id: versionId, recipeId, label } = snapshot;
+  const { recipeId } = snapshot;
   await db.runAsync(
     `INSERT INTO recipe_versions (id, recipe_id, label, snapshot_json, created_at)
      VALUES (?, ?, ?, ?, ?)`,
-    [versionId, recipeId, label, snapshot.snapshotJson, snapshot.createdAt]
+    [snapshot.id, recipeId, snapshot.label, snapshot.snapshotJson, snapshot.createdAt]
   );
-  // Every save, archive, restore and applied adjustment writes a full snapshot.
-  // Unpruned, a frequently-tweaked recipe accumulates dozens of copies of
-  // itself, all of which also land in every backup.
   await db.runAsync(
     `DELETE FROM recipe_versions
      WHERE recipe_id = ?
@@ -352,6 +315,7 @@ export async function getRecipeById(id: string): Promise<Recipe | null> {
     sourceType: r.source_type,
     mainImageUri: r.main_image_uri ?? undefined,
     baseServings: r.base_servings,
+    lastServings: r.last_servings ?? undefined,
     isFavorite: r.is_favorite === 1,
     wantToCook: r.want_to_cook === 1,
     isArchived: r.is_archived === 1,
@@ -395,12 +359,12 @@ export function getLibraryOrderBy(sort: LibrarySort): string {
   return `${pinned}, (last_cooked_at IS NULL) ASC, last_cooked_at DESC, r.updated_at DESC`;
 }
 
-export type SearchMinutesFilter = {
+type SearchMinutesFilter = {
   op: '<' | '<=' | '>' | '>=' | '=';
   value: number;
 };
 
-export type ParsedSearchQuery = {
+type ParsedSearchQuery = {
   textTerms: string[];
   includeIngredients: string[];
   excludeIngredients: string[];
@@ -433,6 +397,23 @@ function parseMinutesFilter(token: string): SearchMinutesFilter | undefined {
   };
 }
 
+const SEARCH_PREFIXES = [
+  ['has:', 'includeIngredients'],
+  ['no:', 'excludeIngredients'],
+  ['tag:', 'includeTags'],
+  ['-tag:', 'excludeTags'],
+  ['cuisine:', 'includeCuisine'],
+  ['-cuisine:', 'excludeCuisine'],
+] as const;
+
+const SEARCH_FLAGS = new Map<string, ParsedSearchQuery['flags']>([
+  ['is:favorite', { favorite: true }],
+  ['is:want', { wantToCook: true }],
+  ['is:archived', { archived: true }],
+  ['is:cooked', { cooked: true }],
+  ['is:uncooked', { cooked: false }],
+]);
+
 export function parseSearchQuery(query: string): ParsedSearchQuery {
   const parsed: ParsedSearchQuery = {
     textTerms: [],
@@ -451,57 +432,16 @@ export function parseSearchQuery(query: string): ParsedSearchQuery {
       parsed.minutes = minutes;
       continue;
     }
-    if (lower.startsWith('has:')) {
-      const value = token.slice(4).trim();
-      if (value) parsed.includeIngredients.push(value);
+    const prefixed = SEARCH_PREFIXES.find(([prefix]) => lower.startsWith(prefix));
+    if (prefixed) {
+      const [prefix, key] = prefixed;
+      const value = token.slice(prefix.length).trim();
+      if (value) parsed[key].push(value);
       continue;
     }
-    if (lower.startsWith('no:')) {
-      const value = token.slice(3).trim();
-      if (value) parsed.excludeIngredients.push(value);
-      continue;
-    }
-    if (lower.startsWith('tag:')) {
-      const value = token.slice(4).trim();
-      if (value) parsed.includeTags.push(value);
-      continue;
-    }
-    if (lower.startsWith('-tag:')) {
-      const value = token.slice(5).trim();
-      if (value) parsed.excludeTags.push(value);
-      continue;
-    }
-    if (lower.startsWith('cuisine:')) {
-      const value = token.slice(8).trim();
-      if (value) parsed.includeCuisine.push(value);
-      continue;
-    }
-    if (lower.startsWith('-cuisine:')) {
-      const value = token.slice(9).trim();
-      if (value) parsed.excludeCuisine.push(value);
-      continue;
-    }
-    if (lower === 'is:favorite') {
-      parsed.flags.favorite = true;
-      continue;
-    }
-    if (lower === 'is:want') {
-      parsed.flags.wantToCook = true;
-      continue;
-    }
-    if (lower === 'is:archived') {
-      parsed.flags.archived = true;
-      continue;
-    }
-    if (lower === 'is:cooked') {
-      parsed.flags.cooked = true;
-      continue;
-    }
-    if (lower === 'is:uncooked') {
-      parsed.flags.cooked = false;
-      continue;
-    }
-    parsed.textTerms.push(token);
+    const flag = SEARCH_FLAGS.get(lower);
+    if (flag) Object.assign(parsed.flags, flag);
+    else parsed.textTerms.push(token);
   }
   return parsed;
 }
@@ -517,6 +457,27 @@ export function estimateStepMinutes(instruction: string): number {
     );
 }
 
+const MINUTES_COMPARE: Record<
+  SearchMinutesFilter['op'],
+  (minutes: number, value: number) => boolean
+> = {
+  '<': (minutes, value) => minutes < value,
+  '<=': (minutes, value) => minutes <= value,
+  '>': (minutes, value) => minutes > value,
+  '>=': (minutes, value) => minutes >= value,
+  '=': (minutes, value) => minutes === value,
+};
+
+const HAS_INGREDIENT = `EXISTS (
+  SELECT 1 FROM ingredients i WHERE i.recipe_id = r.id AND lower(i.name) LIKE ?
+)`;
+const HAS_TAG = `EXISTS (
+  SELECT 1 FROM recipe_tags rt JOIN tags t ON t.id = rt.tag_id
+  WHERE rt.recipe_id = r.id AND lower(t.name) LIKE ?
+)`;
+const HAS_CUISINE = `lower(ifnull(r.cuisine, '')) LIKE ?`;
+const HAS_COOK_LOG = `EXISTS (SELECT 1 FROM cook_logs c WHERE c.recipe_id = r.id)`;
+
 export async function listRecipeCards(
   query: string,
   filter: LibraryFilter,
@@ -524,7 +485,7 @@ export async function listRecipeCards(
 ): Promise<RecipeListItem[]> {
   const db = await getDatabase();
   const parsedSearch = parseSearchQuery(query);
-  const hasTextTerms = parsedSearch.textTerms.length > 0;
+  const archived = parsedSearch.flags.archived || filter.type === 'archived';
 
   let sql = `
     SELECT
@@ -540,73 +501,28 @@ export async function listRecipeCards(
       (SELECT COUNT(*) FROM cook_logs cl2 WHERE cl2.recipe_id = r.id) AS cook_count,
       (SELECT MAX(cooked_at) FROM cook_logs cl3 WHERE cl3.recipe_id = r.id) AS last_cooked_at
     FROM recipes r
-    WHERE 1 = 1
+    WHERE r.is_archived = ${archived ? 1 : 0}
   `;
-  const params: (string | number)[] = [];
+  const params: string[] = [];
 
-  // An explicit is:archived token wins over the chip default. Applying both
-  // produced `is_archived = 0 AND is_archived = 1`, so the search operator
-  // could never match anything.
-  if (parsedSearch.flags.archived !== undefined) {
-    sql += ` AND r.is_archived = ?`;
-    params.push(parsedSearch.flags.archived ? 1 : 0);
-  } else if (filter.type === 'archived') {
-    sql += ` AND r.is_archived = 1`;
-  } else {
-    sql += ` AND r.is_archived = 0`;
-  }
-
-  if (hasTextTerms) {
-    for (const term of parsedSearch.textTerms) {
-      const q = `%${term.trim().toLowerCase()}%`;
-      sql += ` AND (
-        lower(r.title) LIKE ?
-        OR lower(ifnull(r.cuisine,'')) LIKE ?
-        OR EXISTS (SELECT 1 FROM ingredients i WHERE i.recipe_id = r.id AND lower(i.name) LIKE ?)
-        OR EXISTS (
-          SELECT 1 FROM recipe_tags rt2 JOIN tags t2 ON t2.id = rt2.tag_id
-          WHERE rt2.recipe_id = r.id AND lower(t2.name) LIKE ?
-        )
-      )`;
-      params.push(q, q, q, q);
+  const clauses: [clause: string, terms: string[]][] = [
+    [
+      `(lower(r.title) LIKE ? OR ${HAS_CUISINE} OR ${HAS_INGREDIENT} OR ${HAS_TAG})`,
+      parsedSearch.textTerms,
+    ],
+    [HAS_INGREDIENT, parsedSearch.includeIngredients],
+    [`NOT ${HAS_INGREDIENT}`, parsedSearch.excludeIngredients],
+    [HAS_TAG, parsedSearch.includeTags],
+    [`NOT ${HAS_TAG}`, parsedSearch.excludeTags],
+    [HAS_CUISINE, parsedSearch.includeCuisine],
+    [`NOT ${HAS_CUISINE}`, parsedSearch.excludeCuisine],
+  ];
+  for (const [clause, terms] of clauses) {
+    for (const term of terms) {
+      sql += ` AND ${clause}`;
+      // One value for each "?" in the clause.
+      params.push(...clause.split('?').slice(1).map(() => `%${term.trim().toLowerCase()}%`));
     }
-  }
-
-  for (const term of parsedSearch.includeIngredients) {
-    sql += ` AND EXISTS (
-      SELECT 1 FROM ingredients i2
-      WHERE i2.recipe_id = r.id AND lower(i2.name) LIKE ?
-    )`;
-    params.push(`%${term.toLowerCase()}%`);
-  }
-  for (const term of parsedSearch.excludeIngredients) {
-    sql += ` AND NOT EXISTS (
-      SELECT 1 FROM ingredients i3
-      WHERE i3.recipe_id = r.id AND lower(i3.name) LIKE ?
-    )`;
-    params.push(`%${term.toLowerCase()}%`);
-  }
-  for (const tag of parsedSearch.includeTags) {
-    sql += ` AND EXISTS (
-      SELECT 1 FROM recipe_tags rt4 JOIN tags t4 ON t4.id = rt4.tag_id
-      WHERE rt4.recipe_id = r.id AND lower(t4.name) LIKE ?
-    )`;
-    params.push(`%${tag.toLowerCase()}%`);
-  }
-  for (const tag of parsedSearch.excludeTags) {
-    sql += ` AND NOT EXISTS (
-      SELECT 1 FROM recipe_tags rt5 JOIN tags t5 ON t5.id = rt5.tag_id
-      WHERE rt5.recipe_id = r.id AND lower(t5.name) LIKE ?
-    )`;
-    params.push(`%${tag.toLowerCase()}%`);
-  }
-  for (const cuisine of parsedSearch.includeCuisine) {
-    sql += ` AND lower(ifnull(r.cuisine, '')) LIKE ?`;
-    params.push(`%${cuisine.toLowerCase()}%`);
-  }
-  for (const cuisine of parsedSearch.excludeCuisine) {
-    sql += ` AND lower(ifnull(r.cuisine, '')) NOT LIKE ?`;
-    params.push(`%${cuisine.toLowerCase()}%`);
   }
   if (parsedSearch.flags.favorite) {
     sql += ` AND r.is_favorite = 1`;
@@ -615,9 +531,9 @@ export async function listRecipeCards(
     sql += ` AND r.want_to_cook = 1`;
   }
   if (parsedSearch.flags.cooked === true) {
-    sql += ` AND EXISTS (SELECT 1 FROM cook_logs c6 WHERE c6.recipe_id = r.id)`;
+    sql += ` AND ${HAS_COOK_LOG}`;
   } else if (parsedSearch.flags.cooked === false) {
-    sql += ` AND NOT EXISTS (SELECT 1 FROM cook_logs c7 WHERE c7.recipe_id = r.id)`;
+    sql += ` AND NOT ${HAS_COOK_LOG}`;
   }
 
   if (filter.type === 'tag') {
@@ -630,9 +546,9 @@ export async function listRecipeCards(
     sql += ` AND r.cuisine = ?`;
     params.push(filter.cuisine);
   } else if (filter.type === 'recently_cooked') {
-    sql += ` AND EXISTS (SELECT 1 FROM cook_logs c4 WHERE c4.recipe_id = r.id)`;
+    sql += ` AND ${HAS_COOK_LOG}`;
   } else if (filter.type === 'never_cooked') {
-    sql += ` AND NOT EXISTS (SELECT 1 FROM cook_logs c5 WHERE c5.recipe_id = r.id)`;
+    sql += ` AND NOT ${HAS_COOK_LOG}`;
   } else if (filter.type === 'favorite') {
     sql += ` AND r.is_favorite = 1`;
   } else if (filter.type === 'want_to_cook') {
@@ -652,30 +568,18 @@ export async function listRecipeCards(
 
   let filteredRows = rows;
   if (parsedSearch.minutes) {
+    const { op, value } = parsedSearch.minutes;
     const stepsByRecipe = await loadStepInstructionsForRecipes(
       db,
       rows.map((row) => row.id)
     );
-    const kept: typeof rows = [];
-    for (const row of rows) {
+    filteredRows = rows.filter((row) => {
       const minutes = (stepsByRecipe.get(row.id) ?? []).reduce(
-        (acc, instruction) => acc + estimateStepMinutes(instruction),
+        (total, instruction) => total + estimateStepMinutes(instruction),
         0
       );
-      const value = parsedSearch.minutes.value;
-      const pass =
-        parsedSearch.minutes.op === '<'
-          ? minutes < value
-          : parsedSearch.minutes.op === '<='
-            ? minutes <= value
-          : parsedSearch.minutes.op === '>'
-            ? minutes > value
-            : parsedSearch.minutes.op === '>='
-              ? minutes >= value
-              : minutes === value;
-      if (pass) kept.push(row);
-    }
-    filteredRows = kept;
+      return MINUTES_COMPARE[op](minutes, value);
+    });
   }
 
   return filteredRows.map((row) => ({
@@ -714,27 +618,27 @@ export async function getAllCuisines(): Promise<string[]> {
   return rows.map((r) => r.cuisine);
 }
 
-async function ensureTagIds(
-  db: SQLite.SQLiteDatabase,
-  names: string[]
-): Promise<string[]> {
-  const ids: string[] = [];
-  for (const raw of names) {
-    const name = raw.trim();
+async function writeRecipeTags(
+  txn: SQLite.SQLiteDatabase,
+  recipeId: string,
+  tags: string[]
+): Promise<void> {
+  await txn.runAsync('DELETE FROM recipe_tags WHERE recipe_id = ?', [recipeId]);
+  for (const tag of tags) {
+    const name = tag.trim();
     if (!name) continue;
-    const existing = await db.getFirstAsync<{ id: string }>(
-      'SELECT id FROM tags WHERE name = ? COLLATE NOCASE',
-      [name]
+    // Tag names ignore case, so "Curry" finds an existing "curry".
+    await txn.runAsync(
+      'INSERT INTO tags (id, name) VALUES (?, ?) ON CONFLICT(name) DO NOTHING',
+      [newId(), name]
     );
-    if (existing) {
-      ids.push(existing.id);
-      continue;
-    }
-    const id = newId();
-    await db.runAsync('INSERT INTO tags (id, name) VALUES (?, ?)', [id, name]);
-    ids.push(id);
+    await txn.runAsync(
+      `INSERT OR IGNORE INTO recipe_tags (recipe_id, tag_id)
+       SELECT ?, id FROM tags WHERE name = ?`,
+      [recipeId, name]
+    );
   }
-  return ids;
+  await deleteOrphanTags(txn);
 }
 
 export async function saveRecipe(recipe: Omit<Recipe, 'cookLogs'>): Promise<void> {
@@ -780,7 +684,6 @@ export async function saveRecipe(recipe: Omit<Recipe, 'cookLogs'>): Promise<void
 
     await txn.runAsync('DELETE FROM ingredients WHERE recipe_id = ?', [recipe.id]);
     await txn.runAsync('DELETE FROM steps WHERE recipe_id = ?', [recipe.id]);
-    await txn.runAsync('DELETE FROM recipe_tags WHERE recipe_id = ?', [recipe.id]);
 
     for (const ing of recipe.ingredients) {
       await txn.runAsync(
@@ -815,15 +718,7 @@ export async function saveRecipe(recipe: Omit<Recipe, 'cookLogs'>): Promise<void
       );
     }
 
-    const tagIds = await ensureTagIds(txn, recipe.tags);
-    for (const tid of tagIds) {
-      await txn.runAsync(
-        'INSERT OR IGNORE INTO recipe_tags (recipe_id, tag_id) VALUES (?, ?)',
-        [recipe.id, tid]
-      );
-    }
-    await deleteOrphanTags(txn);
-
+    await writeRecipeTags(txn, recipe.id, recipe.tags);
   });
 }
 
@@ -853,8 +748,8 @@ export async function createRecipeAdjustment(args: {
   recipeId: string;
   cookLogId: string;
   suggestions: RecipeAdjustmentSuggestion[];
-}): Promise<RecipeAdjustment | null> {
-  if (args.suggestions.length === 0) return null;
+}): Promise<string | undefined> {
+  if (args.suggestions.length === 0) return undefined;
   const db = await getDatabase();
   const createdAt = new Date().toISOString();
   const id = newId();
@@ -874,14 +769,7 @@ export async function createRecipeAdjustment(args: {
       createdAt,
     ]
   );
-  return {
-    id,
-    recipeId: args.recipeId,
-    cookLogId: args.cookLogId,
-    status: 'pending',
-    suggestions: args.suggestions,
-    createdAt,
-  };
+  return id;
 }
 
 export async function enqueueCookLogAdjustmentTask(args: {
@@ -1019,7 +907,7 @@ export async function applyRecipeAdjustment(args: {
     return true;
   }
 
-  const { cookLogs: _cookLogs, ...draft } = recipe;
+  const draft = toDraft(recipe);
   for (const suggestion of selected) {
     applySuggestionToDraft(draft, suggestion);
   }
@@ -1037,8 +925,8 @@ export async function applyRecipeAdjustment(args: {
 
 export async function listRecipeVersions(recipeId: string): Promise<RecipeVersion[]> {
   const db = await getDatabase();
-  const rows = await db.getAllAsync<RecipeVersionRow>(
-    `SELECT * FROM recipe_versions
+  const rows = await db.getAllAsync<Omit<RecipeVersionRow, 'snapshot_json'>>(
+    `SELECT id, recipe_id, label, created_at FROM recipe_versions
      WHERE recipe_id = ?
      ORDER BY created_at DESC`,
     [recipeId]
@@ -1111,50 +999,25 @@ export async function setRecipeFlags(
   flags: { isFavorite?: boolean; wantToCook?: boolean }
 ): Promise<void> {
   const db = await getDatabase();
-  const current = await db.getFirstAsync<{
-    is_favorite: number;
-    want_to_cook: number;
-  }>('SELECT is_favorite, want_to_cook FROM recipes WHERE id = ?', [recipeId]);
-  if (!current) return;
-
-  const nextFavorite =
-    flags.isFavorite === undefined ? current.is_favorite : flags.isFavorite ? 1 : 0;
-  const nextWant =
-    flags.wantToCook === undefined ? current.want_to_cook : flags.wantToCook ? 1 : 0;
-
+  const toInt = (flag?: boolean) => (flag === undefined ? null : flag ? 1 : 0);
   await db.runAsync(
     `UPDATE recipes
-     SET is_favorite = ?, want_to_cook = ?, updated_at = ?
+     SET is_favorite = COALESCE(?, is_favorite),
+         want_to_cook = COALESCE(?, want_to_cook),
+         updated_at = ?
      WHERE id = ?`,
-    [nextFavorite, nextWant, new Date().toISOString(), recipeId]
+    [toInt(flags.isFavorite), toInt(flags.wantToCook), new Date().toISOString(), recipeId]
   );
 }
 
 export async function setRecipeTags(recipeId: string, tags: string[]): Promise<void> {
   const db = await getDatabase();
-  const unique = Array.from(
-    new Map(
-      tags
-        .map((tag) => tag.trim())
-        .filter(Boolean)
-        .map((tag) => [tag.toLowerCase(), tag] as const)
-    ).values()
-  );
-
   await db.withExclusiveTransactionAsync(async (txn) => {
-    await txn.runAsync('DELETE FROM recipe_tags WHERE recipe_id = ?', [recipeId]);
-    const tagIds = await ensureTagIds(txn, unique);
-    for (const tagId of tagIds) {
-      await txn.runAsync(
-        'INSERT OR IGNORE INTO recipe_tags (recipe_id, tag_id) VALUES (?, ?)',
-        [recipeId, tagId]
-      );
-    }
+    await writeRecipeTags(txn, recipeId, tags);
     await txn.runAsync('UPDATE recipes SET updated_at = ? WHERE id = ?', [
       new Date().toISOString(),
       recipeId,
     ]);
-    await deleteOrphanTags(txn);
   });
 }
 
@@ -1175,20 +1038,6 @@ export async function setRecipeArchived(recipeId: string, archived: boolean): Pr
       [archived ? 1 : 0, new Date().toISOString(), recipeId]
     );
   });
-}
-
-export async function getRecipeServingsOverride(
-  recipeId: string
-): Promise<number | undefined> {
-  const db = await getDatabase();
-  const row = await db.getFirstAsync<{ last_servings: number | null }>(
-    'SELECT last_servings FROM recipes WHERE id = ?',
-    [recipeId]
-  );
-  if (!row || row.last_servings === null || !Number.isFinite(row.last_servings)) {
-    return undefined;
-  }
-  return row.last_servings;
 }
 
 export async function setRecipeServingsOverride(
@@ -1226,52 +1075,32 @@ export async function setRecipeMainImage(
   }
 }
 
-export async function setRecipeMainImageFromCookLog(
-  recipeId: string,
-  cookLogId: string
-): Promise<boolean> {
-  const db = await getDatabase();
-  const row = await db.getFirstAsync<{ photo_uri: string | null }>(
-    'SELECT photo_uri FROM cook_logs WHERE id = ? AND recipe_id = ?',
-    [cookLogId, recipeId]
-  );
-  if (!row?.photo_uri) return false;
-  await setRecipeMainImage(recipeId, row.photo_uri);
-  return true;
-}
-
 export async function cleanupUnusedMediaFiles(): Promise<{
   deletedCount: number;
 }> {
-  const db = await getDatabase();
-  const recipeUris = await db.getAllAsync<{ uri: string | null }>(
-    'SELECT main_image_uri as uri FROM recipes WHERE main_image_uri IS NOT NULL'
-  );
-  const cookUris = await db.getAllAsync<{ uri: string | null }>(
-    'SELECT photo_uri as uri FROM cook_logs WHERE photo_uri IS NOT NULL'
-  );
-  const active = new Set<string>();
-  for (const row of [...recipeUris, ...cookUris]) {
-    if (row.uri) active.add(row.uri);
-  }
-
   const root = FileSystem.documentDirectory;
   if (!root) return { deletedCount: 0 };
-  const candidateDirs = [`${root}cook-photos`, `${root}recipe-photos`];
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<{ uri: string }>(
+    `SELECT main_image_uri AS uri FROM recipes WHERE main_image_uri IS NOT NULL
+     UNION
+     SELECT photo_uri FROM cook_logs WHERE photo_uri IS NOT NULL`
+  );
+  const active = new Set(rows.map((row) => row.uri));
+
   let deletedCount = 0;
-  for (const dir of candidateDirs) {
-    const info = await FileSystem.getInfoAsync(dir);
-    if (!info.exists || !info.isDirectory) continue;
-    const names = await FileSystem.readDirectoryAsync(dir);
-    const prefix = dir.endsWith('/') ? dir : `${dir}/`;
-    for (const name of names) {
-      const uri = `${prefix}${name}`;
+  for (const dir of MEDIA_DIRS) {
+    const path = `${root}${dir}`;
+    const info = await FileSystem.getInfoAsync(path);
+    if (!info.exists) continue;
+    for (const name of await FileSystem.readDirectoryAsync(path)) {
+      const uri = `${path}/${name}`;
       if (active.has(uri)) continue;
       try {
         await FileSystem.deleteAsync(uri);
         deletedCount += 1;
       } catch {
-        /* ignore */
+        // Tried again at the next cleanup.
       }
     }
   }
@@ -1292,11 +1121,10 @@ export async function getCookLogById(
   return row ? { log: mapCookLog(row), recipeTitle: row.recipe_title } : null;
 }
 
-export async function createManualRecipeDraft(): Promise<Omit<Recipe, 'cookLogs'>> {
-  const id = newId();
+export function createManualRecipeDraft(): Omit<Recipe, 'cookLogs'> {
   const now = new Date().toISOString();
   return {
-    id,
+    id: newId(),
     title: '',
     sourceUrl: '',
     sourceType: 'manual',

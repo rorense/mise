@@ -16,4 +16,3 @@ export {
 export { SwitchRow, type SwitchRowProps } from './SwitchRow';
 export { Text, type TextProps, type TextTone } from './Text';
 export { TextField, type TextFieldProps } from './TextField';
-export { hitSlopFor, pressedStyle, ripple } from './press';

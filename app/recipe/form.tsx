@@ -21,26 +21,21 @@ import { newId } from '@/lib/id';
 import { importFromManualText } from '@/lib/import/pipeline';
 import { clearSavedImportDraft, takeImportDraft } from '@/lib/importDraftStore';
 import { getSeenStepDragHint, setSeenStepDragHint } from '@/lib/secrets';
-import {
-  useKeyboardSafeScroll,
-} from '@/lib/ui/keyboardSafe';
+import { useKeyboardSafeScroll } from '@/lib/ui/keyboardSafe';
 import { useTheme } from '@/theme/ThemeContext';
 import { radius, space, typeScale } from '@/theme/tokens';
 import type { Ingredient, Recipe, Step } from '@/types/recipe';
 import { Ionicons } from '@expo/vector-icons';
 import NetInfo from '@react-native-community/netinfo';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   BackHandler,
   Pressable,
-  ScrollView,
   TextInput,
   View,
 } from 'react-native';
-import DraggableFlatList, {
-  type RenderItemParams,
-} from 'react-native-draggable-flatlist';
+import DraggableFlatList from 'react-native-draggable-flatlist';
 
 const COMMON_INGREDIENT_UNITS: { label: string; value: string | null }[] = [
   { label: 'tsp', value: 'tsp' },
@@ -54,10 +49,6 @@ const COMMON_INGREDIENT_UNITS: { label: string; value: string | null }[] = [
 ];
 
 const LARGE_INGREDIENT_QUANTITY_THRESHOLD = 100;
-
-function getDefaultIngredientUnit(quantity: number): string {
-  return quantity >= LARGE_INGREDIENT_QUANTITY_THRESHOLD ? 'g' : 'tsp';
-}
 
 function getAutoAdjustedIngredientUnit(unit: string | null, quantity: number): string | null {
   if (unit === 'tsp' && quantity >= LARGE_INGREDIENT_QUANTITY_THRESHOLD) {
@@ -78,7 +69,6 @@ function mergeAiExtractIntoDraft(
     tags: extracted.tags,
     ingredients: extracted.ingredients,
     steps: extracted.steps,
-    updatedAt: new Date().toISOString(),
   };
 }
 
@@ -95,11 +85,7 @@ function formatIngredientPreview(ingredient: Ingredient): string {
 
 function parseQuantityInput(value: string): number | null {
   const normalized = value.replace(',', '.').trim();
-  if (!normalized || normalized === '.') return null;
-  if (!/^\d*\.?\d+$/.test(normalized) && !/^\d+\.$/.test(normalized)) {
-    return null;
-  }
-  const parsed = Number(normalized);
+  const parsed = /^(\d+\.?\d*|\.\d+)$/.test(normalized) ? Number(normalized) : NaN;
   return Number.isFinite(parsed) ? parsed : null;
 }
 
@@ -117,24 +103,26 @@ function validateRecipeDraft(recipe: Omit<Recipe, 'cookLogs'>): RecipeFormErrors
   const invalidIngredient = recipe.ingredients.find((ing) => {
     if (!ing.name.trim()) return true;
     if (isIngredientSectionHeading(ing)) return false;
-    if (ing.amountMode === 'exact' && ing.quantity <= 0) return true;
-    return false;
+    return ing.amountMode === 'exact' && ing.quantity <= 0;
   });
   if (invalidIngredient) {
     errors.ingredients =
       'Each ingredient needs a name, and exact amounts must be greater than zero.';
   }
-  const stepCount = recipe.steps.filter((step) => step.instruction.trim().length > 0).length;
-  if (stepCount === 0) {
+  if (!recipe.steps.some((step) => step.instruction.trim())) {
     errors.steps = 'Add at least one step.';
   }
   return errors;
 }
 
+function normalizeStepOrder(steps: Step[]): Step[] {
+  return steps.map((step, idx) => ({ ...step, order: idx }));
+}
+
 export default function RecipeFormScreen() {
   const { colors } = useTheme();
   const router = useRouter();
-  const { scrollRef, scrollFocusedInputIntoView } = useKeyboardSafeScroll<ScrollView>();
+  const { scrollRef, scrollFocusedInputIntoView } = useKeyboardSafeScroll();
   const { recipeId } = useLocalSearchParams<{ recipeId?: string }>();
   const [recipe, setRecipe] = useState<Omit<Recipe, 'cookLogs'> | null>(null);
   const [dialog, setDialog] = useState<{
@@ -154,7 +142,9 @@ export default function RecipeFormScreen() {
   const [startedFromImport, setStartedFromImport] = useState(false);
   const [rawPasteText, setRawPasteText] = useState('');
   const [parseBusy, setParseBusy] = useState(false);
-  const [ingredientQuantityInputs, setIngredientQuantityInputs] = useState<Record<string, string>>({});
+  const [ingredientQuantityInputs, setIngredientQuantityInputs] = useState<
+    Partial<Record<string, string>>
+  >({});
   const [baseServingsInput, setBaseServingsInput] = useState<string | null>(null);
   const [errors, setErrors] = useState<RecipeFormErrors>({});
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
@@ -164,15 +154,15 @@ export default function RecipeFormScreen() {
 
   const isDirty = baseline !== null && JSON.stringify(recipe) !== baseline;
 
-  const leaveScreen = useCallback(() => {
+  const leaveScreen = () => {
     if (router.canGoBack()) router.back();
     else router.replace('/');
-  }, [router]);
+  };
 
-  const requestLeave = useCallback(() => {
+  const requestLeave = () => {
     if (isDirty) setShowDiscardConfirm(true);
     else leaveScreen();
-  }, [isDirty, leaveScreen]);
+  };
 
   // Android's hardware/gesture back has to go through the same check as the
   // in-app arrow, or edits vanish silently.
@@ -193,7 +183,7 @@ export default function RecipeFormScreen() {
         setShowStepDragHint(!seenStepHint);
       }
       if (recipeId) {
-        const r = await getRecipeById(String(recipeId));
+        const r = await getRecipeById(recipeId);
         if (cancelled) return;
         if (!r) {
           setDialog({
@@ -214,7 +204,7 @@ export default function RecipeFormScreen() {
           // Never saved, so leaving has to ask even before the first edit.
           setBaseline('');
         } else {
-          const blank = await createManualRecipeDraft();
+          const blank = createManualRecipeDraft();
           setRecipe(blank);
           setBaseline(JSON.stringify(blank));
         }
@@ -233,7 +223,7 @@ export default function RecipeFormScreen() {
     const next: Ingredient = {
       id: newId(),
       quantity: 0,
-      unit: getDefaultIngredientUnit(0),
+      unit: 'tsp',
       name: '',
       scalable: true,
       amountMode: 'exact',
@@ -256,8 +246,13 @@ export default function RecipeFormScreen() {
     setShowSteps(true);
   };
 
-  const normalizeStepOrder = (steps: Step[]): Step[] =>
-    steps.map((step, idx) => ({ ...step, order: idx }));
+  const updateIngredient = (id: string, patch: Partial<Ingredient>) => {
+    const next = recipe.ingredients.map((ing) => (ing.id === id ? { ...ing, ...patch } : ing));
+    setRecipe({ ...recipe, ingredients: next });
+  };
+
+  const clearQuantityInput = (id: string) =>
+    setIngredientQuantityInputs((prev) => ({ ...prev, [id]: undefined }));
 
   const updateStepInstruction = (id: string, instruction: string) => {
     const next = recipe.steps.map((step) =>
@@ -273,13 +268,6 @@ export default function RecipeFormScreen() {
         .filter((ing) => ing.id !== id)
         .map((ing, idx) => ({ ...ing, sortOrder: idx })),
     });
-    if (activeIngredientId === id) setActiveIngredientId(null);
-    if (showUnitPickerForIngredientId === id) setShowUnitPickerForIngredientId(null);
-    setIngredientQuantityInputs((prev) => {
-      const next = { ...prev };
-      delete next[id];
-      return next;
-    });
   };
 
   const removeStep = (id: string) => {
@@ -287,18 +275,9 @@ export default function RecipeFormScreen() {
       ...recipe,
       steps: normalizeStepOrder(recipe.steps.filter((step) => step.id !== id)),
     });
-    if (activeStepId === id) setActiveStepId(null);
   };
 
   const runAiParse = async () => {
-    const text = rawPasteText.trim();
-    if (!text) {
-      setDialog({
-        title: 'Nothing to parse',
-        message: 'Paste some recipe text first.',
-      });
-      return;
-    }
     const state = await NetInfo.fetch();
     if (!state.isConnected) {
       setDialog({
@@ -315,10 +294,9 @@ export default function RecipeFormScreen() {
     setParseBusy(true);
     try {
       const extracted = await importFromManualText(
-        text,
+        rawPasteText.trim(),
         credentials.provider,
-        credentials.apiKey,
-        'manual'
+        credentials.apiKey
       );
       setRecipe((r) => (r ? mergeAiExtractIntoDraft(r, extracted) : r));
       setRawPasteText('');
@@ -337,8 +315,7 @@ export default function RecipeFormScreen() {
   };
 
   const save = async () => {
-    // saveRecipe opens its own transaction, and SQLite has no nested
-    // transactions — a second tap mid-save fails the whole write.
+    // A second tap mid-save would compete for the write lock and fail.
     if (isSaving) return;
     const nextErrors = validateRecipeDraft(recipe);
     setErrors(nextErrors);
@@ -367,7 +344,6 @@ export default function RecipeFormScreen() {
     }
   };
 
-  /** Compact inline field used inside the ingredient editor rows. */
   const inlineInputStyle = {
     ...typeScale.body,
     borderWidth: 1,
@@ -378,7 +354,7 @@ export default function RecipeFormScreen() {
     minHeight: 44,
     color: colors.textPrimary,
     backgroundColor: colors.background,
-  } as const;
+  };
 
   return (
     <Screen
@@ -389,15 +365,13 @@ export default function RecipeFormScreen() {
         back: true,
         onBack: requestLeave,
       }}
-      gap={space.lg}
       footer={
         <Button
-          label={isSaving ? 'Saving…' : 'Save'}
+          label="Save"
           size="lg"
           fullWidth
           icon="checkmark"
           loading={isSaving}
-          disabled={isSaving}
           accessibilityLabel={isSaving ? 'Saving recipe' : 'Save recipe'}
           onPress={save}
         />
@@ -497,7 +471,7 @@ export default function RecipeFormScreen() {
             icon="sparkles-outline"
             fullWidth
             loading={parseBusy}
-            disabled={parseBusy}
+            disabled={!rawPasteText.trim()}
             accessibilityLabel={parseBusy ? 'Parsing recipe text' : 'Parse pasted text'}
             onPress={runAiParse}
           />
@@ -515,7 +489,7 @@ export default function RecipeFormScreen() {
       />
 
       {showIngredients
-        ? recipe.ingredients.map((ing, idx) => {
+        ? recipe.ingredients.map((ing) => {
             const isActive = activeIngredientId === ing.id;
             const isSectionHeading = isIngredientSectionHeading(ing);
             return (
@@ -536,10 +510,7 @@ export default function RecipeFormScreen() {
                   accessibilityState={{ expanded: isActive }}
                   onPress={() => {
                     setActiveIngredientId(isActive ? null : ing.id);
-                    if (
-                      showUnitPickerForIngredientId &&
-                      showUnitPickerForIngredientId !== ing.id
-                    ) {
+                    if (showUnitPickerForIngredientId !== ing.id) {
                       setShowUnitPickerForIngredientId(null);
                     }
                   }}
@@ -575,28 +546,21 @@ export default function RecipeFormScreen() {
                       description="No amount or unit"
                       value={isSectionHeading}
                       onValueChange={(asHeading) => {
-                        const next = [...recipe.ingredients];
-                        next[idx] = asHeading
-                          ? // Keeps the amount, so switching back restores it.
-                            { ...ing, isSectionHeading: true }
-                          : ing.quantity > 0 || ing.amountMode === 'to_taste'
-                            ? { ...ing, isSectionHeading: false }
-                            : {
-                                // No amount to restore. Quantity stays 0 so
-                                // saving asks for one; the unit stops the name
-                                // alone marking the row as a heading again.
-                                ...ing,
-                                unit: ing.unit ?? getDefaultIngredientUnit(0),
-                                scalable: true,
-                                isSectionHeading: false,
-                              };
-                        setRecipe({ ...recipe, ingredients: next });
+                        if (asHeading || ing.quantity > 0 || ing.amountMode === 'to_taste') {
+                          // A heading keeps its amount, so switching back restores it.
+                          updateIngredient(ing.id, { isSectionHeading: asHeading });
+                        } else {
+                          // No amount to restore. Quantity stays 0 so saving
+                          // asks for one; the unit stops the name alone marking
+                          // the row as a heading again.
+                          updateIngredient(ing.id, {
+                            unit: ing.unit ?? 'tsp',
+                            scalable: true,
+                            isSectionHeading: false,
+                          });
+                        }
                         setShowUnitPickerForIngredientId(null);
-                        setIngredientQuantityInputs((prev) => {
-                          const updated = { ...prev };
-                          delete updated[ing.id];
-                          return updated;
-                        });
+                        clearQuantityInput(ing.id);
                       }}
                     />
 
@@ -606,30 +570,14 @@ export default function RecipeFormScreen() {
                         description="No amount or unit"
                         value={ing.amountMode === 'to_taste'}
                         onValueChange={(toTaste) => {
-                          const next = [...recipe.ingredients];
-                          next[idx] = toTaste
-                            ? {
-                                ...ing,
-                                amountMode: 'to_taste',
-                                quantity: 0,
-                                unit: null,
-                                scalable: false,
-                                isSectionHeading: false,
-                              }
-                            : {
-                                ...ing,
-                                amountMode: 'exact',
-                                unit: ing.unit ?? getDefaultIngredientUnit(0),
-                                scalable: true,
-                                isSectionHeading: false,
-                              };
-                          setRecipe({ ...recipe, ingredients: next });
+                          updateIngredient(
+                            ing.id,
+                            toTaste
+                              ? { amountMode: 'to_taste', quantity: 0, unit: null, scalable: false }
+                              : { amountMode: 'exact', unit: ing.unit ?? 'tsp', scalable: true }
+                          );
                           setShowUnitPickerForIngredientId(null);
-                          setIngredientQuantityInputs((prev) => {
-                            const updated = { ...prev };
-                            delete updated[ing.id];
-                            return updated;
-                          });
+                          clearQuantityInput(ing.id);
                         }}
                       />
                     ) : null}
@@ -638,11 +586,7 @@ export default function RecipeFormScreen() {
                       <TextInput
                         accessibilityLabel="Section heading"
                         value={ing.name}
-                        onChangeText={(t) => {
-                          const next = [...recipe.ingredients];
-                          next[idx] = { ...ing, name: t };
-                          setRecipe({ ...recipe, ingredients: next });
-                        }}
+                        onChangeText={(t) => updateIngredient(ing.id, { name: t })}
                         onFocus={scrollFocusedInputIntoView}
                         placeholder="Section title"
                         placeholderTextColor={colors.textSecondary}
@@ -658,21 +602,12 @@ export default function RecipeFormScreen() {
                             // Save does not blur this field, so blank or
                             // unreadable text must count as 0 straight away.
                             const quantity = parseQuantityInput(t) ?? 0;
-                            const next = [...recipe.ingredients];
-                            next[idx] = {
-                              ...ing,
+                            updateIngredient(ing.id, {
                               quantity,
                               unit: getAutoAdjustedIngredientUnit(ing.unit, quantity),
-                            };
-                            setRecipe({ ...recipe, ingredients: next });
-                          }}
-                          onBlur={() => {
-                            setIngredientQuantityInputs((prev) => {
-                              const updated = { ...prev };
-                              delete updated[ing.id];
-                              return updated;
                             });
                           }}
+                          onBlur={() => clearQuantityInput(ing.id)}
                           onFocus={scrollFocusedInputIntoView}
                           keyboardType="decimal-pad"
                           placeholder="Qty"
@@ -721,11 +656,7 @@ export default function RecipeFormScreen() {
                         <TextInput
                           accessibilityLabel="Ingredient name"
                           value={ing.name}
-                          onChangeText={(t) => {
-                            const next = [...recipe.ingredients];
-                            next[idx] = { ...ing, name: t };
-                            setRecipe({ ...recipe, ingredients: next });
-                          }}
+                          onChangeText={(t) => updateIngredient(ing.id, { name: t })}
                           onFocus={scrollFocusedInputIntoView}
                           placeholder="Ingredient"
                           placeholderTextColor={colors.textSecondary}
@@ -736,11 +667,7 @@ export default function RecipeFormScreen() {
                       <TextInput
                         accessibilityLabel="Ingredient name"
                         value={ing.name}
-                        onChangeText={(t) => {
-                          const next = [...recipe.ingredients];
-                          next[idx] = { ...ing, name: t };
-                          setRecipe({ ...recipe, ingredients: next });
-                        }}
+                        onChangeText={(t) => updateIngredient(ing.id, { name: t })}
                         onFocus={scrollFocusedInputIntoView}
                         placeholder="Ingredient"
                         placeholderTextColor={colors.textSecondary}
@@ -758,13 +685,11 @@ export default function RecipeFormScreen() {
                           <Chip
                             key={option.label}
                             label={option.label}
-                            active={(ing.unit ?? null) === option.value}
+                            active={ing.unit === option.value}
                             accessibilityLabel={`Use unit ${option.label}`}
                             accessibilityHint="Sets this ingredient's unit"
                             onPress={() => {
-                              const next = [...recipe.ingredients];
-                              next[idx] = { ...ing, unit: option.value };
-                              setRecipe({ ...recipe, ingredients: next });
+                              updateIngredient(ing.id, { unit: option.value });
                               setShowUnitPickerForIngredientId(null);
                             }}
                           />
@@ -776,11 +701,7 @@ export default function RecipeFormScreen() {
                       <SwitchRow
                         label="Scales with servings"
                         value={ing.scalable}
-                        onValueChange={(v) => {
-                          const next = [...recipe.ingredients];
-                          next[idx] = { ...ing, scalable: v };
-                          setRecipe({ ...recipe, ingredients: next });
-                        }}
+                        onValueChange={(scalable) => updateIngredient(ing.id, { scalable })}
                       />
                     ) : null}
 
@@ -852,7 +773,7 @@ export default function RecipeFormScreen() {
           onDragEnd={({ data }) => {
             setRecipe({ ...recipe, steps: normalizeStepOrder(data) });
           }}
-          renderItem={({ item, getIndex, drag, isActive }: RenderItemParams<Step>) => {
+          renderItem={({ item, getIndex, drag, isActive }) => {
             const number = (getIndex() ?? 0) + 1;
             const editing = activeStepId === item.id;
             return (

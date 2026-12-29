@@ -40,7 +40,6 @@ jest.mock('@/data/recipes', () => ({
   enqueueCookLogAdjustmentTask: jest.fn(async () => undefined),
   getRecipeAdjustmentById: jest.fn(),
   getRecipeById: jest.fn(),
-  getRecipeServingsOverride: jest.fn(async () => undefined),
   ignoreRecipeAdjustment: jest.fn(async () => undefined),
   listPendingRecipeAdjustments: jest.fn(async () => []),
   setRecipeServingsOverride: jest.fn(async () => undefined),
@@ -183,7 +182,7 @@ describe('logging a cook', () => {
 
 describe('servings', () => {
   it('goes past twelve', async () => {
-    mocked.getRecipeServingsOverride.mockResolvedValueOnce(12);
+    mocked.getRecipeById.mockResolvedValue({ ...RECIPE, lastServings: 12 });
     await render(<RecipeScreen />);
     await press('More servings');
     expect(mocked.setRecipeServingsOverride).toHaveBeenCalledWith('r1', 13);
@@ -212,7 +211,7 @@ describe('reviewing suggestions', () => {
   it('clears suggestions that no longer change anything', async () => {
     mocked.getRecipeAdjustmentById.mockResolvedValue(adjustment({}));
     await render(<ReviewScreen />);
-    expect(shows('No pending suggestions')).toBe(true);
+    expect(shows('No suggestions')).toBe(true);
     expect(mocked.ignoreRecipeAdjustment).toHaveBeenCalledWith('a1');
   });
 });

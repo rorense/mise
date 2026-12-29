@@ -1,19 +1,12 @@
+import CookLogScreen from '@/app/cook-log/[id]';
+import VersionsScreen from '@/app/recipe/versions/[id]';
+import { deleteCookLog, listRecipeCards, restoreRecipeVersion, type RecipeListItem } from '@/data/recipes';
 import { ThemeProvider } from '@/theme/ThemeContext';
 import React from 'react';
 import type { ReactTestInstance } from 'react-test-renderer';
 import { act, create } from 'react-test-renderer';
-
-/**
- * Mounts real screens against a mocked data layer. `tsc` and the Metro bundle
- * prove the module graph resolves; this proves the screens actually render —
- * catching bad style values, hook-order faults and undefined access that only
- * surface once React walks the tree.
- *
- * Note the explicit `.tsx` on `@/app/index.tsx`: under Jest's resolver the
- * extensionless form matches `app.json` first and yields a module with no
- * default export, so the screen renders as `undefined`. Metro resolves it
- * correctly, so this is a test-harness quirk — but do not drop the extension.
- */
+// Not `@/app`: the alias drops `/index`, and Jest would then load app.json.
+import LibraryScreen from '../app/index';
 
 const mockRouter = {
   push: jest.fn(),
@@ -30,7 +23,6 @@ jest.mock('expo-router', () => ({
     const React_ = jest.requireActual('react');
     React_.useEffect(() => cb(), []);
   },
-  Link: ({ children }: { children: React.ReactNode }) => children,
 }));
 
 jest.mock('react-native-safe-area-context', () => ({
@@ -46,14 +38,13 @@ jest.mock('@/lib/ai/offlineQueue', () => ({
   drainOfflineAiQueue: jest.fn(async () => undefined),
 }));
 
-const RECIPE_CARD = {
+const RECIPE_CARD: RecipeListItem = {
   id: 'recipe-1',
   title: 'Roast Chicken',
   cuisine: 'French',
   cookCount: 3,
   isFavorite: true,
   wantToCook: false,
-  heroUri: null,
 };
 
 jest.mock('@/data/recipes', () => ({
@@ -82,21 +73,6 @@ jest.mock('@/data/recipes', () => ({
   deleteCookLog: jest.fn(async () => undefined),
 }));
 
-// `jest.mock` calls above are hoisted over these, so the screens load against
-// the mocked data layer. Required rather than imported because the resolver
-// needs the explicit `.tsx` (see the note at the top of this file).
-/* eslint-disable @typescript-eslint/no-require-imports */
-const LibraryScreen = require('@/app/index.tsx').default as React.ComponentType;
-const CookLogScreen = require('@/app/cook-log/[id].tsx').default as React.ComponentType;
-const VersionsScreen = require('@/app/recipe/versions/[id].tsx')
-  .default as React.ComponentType;
-const { deleteCookLog, listRecipeCards, restoreRecipeVersion } = require('@/data/recipes') as {
-  deleteCookLog: jest.Mock;
-  listRecipeCards: jest.Mock;
-  restoreRecipeVersion: jest.Mock;
-};
-/* eslint-enable @typescript-eslint/no-require-imports */
-
 async function renderScreen(ui: React.ReactElement) {
   let renderer!: ReturnType<typeof create>;
   await act(async () => {
@@ -113,8 +89,8 @@ function textIn(tree: ReturnType<typeof create>): string {
   const parts: string[] = [];
   const walk = (node: unknown): void => {
     if (node == null) return;
-    if (typeof node === 'string' || typeof node === 'number') {
-      parts.push(String(node));
+    if (typeof node === 'string') {
+      parts.push(node);
       return;
     }
     if (Array.isArray(node)) {
@@ -130,7 +106,7 @@ function textIn(tree: ReturnType<typeof create>): string {
 
 function pressableLabelled(root: ReactTestInstance, label: string): ReactTestInstance {
   const matches = root.findAll(
-    (n) => n.props?.accessibilityLabel === label && typeof n.props?.onPress === 'function'
+    (n) => n.props.accessibilityLabel === label && typeof n.props.onPress === 'function'
   );
   expect(matches.length).toBeGreaterThan(0);
   return matches[matches.length - 1];
@@ -151,28 +127,14 @@ describe('library screen', () => {
     expect(body).toContain('Cooked 3×');
   });
 
-  it('describes each card as one phrase for a screen reader', async () => {
-    const tree = await renderScreen(<LibraryScreen />);
-
-    const card = tree.root.findAll(
-      (n) =>
-        typeof n.props?.accessibilityLabel === 'string' &&
-        n.props.accessibilityLabel.startsWith('Roast Chicken')
-    )[0];
-
-    expect(card.props.accessibilityLabel).toBe(
-      'Roast Chicken, French, cooked 3 times, favourite'
-    );
-    expect(card.props.accessibilityHint).toBe('Opens the recipe');
-  });
-
-  it('opens the recipe when a card is pressed', async () => {
+  it('reads each card as one phrase and opens it', async () => {
     const tree = await renderScreen(<LibraryScreen />);
     const card = pressableLabelled(
       tree.root,
       'Roast Chicken, French, cooked 3 times, favourite'
     );
 
+    expect(card.props.accessibilityHint).toBe('Opens the recipe');
     act(() => card.props.onPress());
     expect(mockRouter.push).toHaveBeenCalledWith('/recipe/recipe-1');
   });
@@ -187,20 +149,18 @@ describe('library screen', () => {
     expect(mockRouter.push).toHaveBeenCalledWith('/import');
   });
 
-  it('toggles between grid and list without crashing', async () => {
+  it('switches to list view and offers the way back', async () => {
     const tree = await renderScreen(<LibraryScreen />);
 
     act(() => pressableLabelled(tree.root, 'Switch to list view').props.onPress());
-    expect(() =>
-      pressableLabelled(tree.root, 'Switch to grid view')
-    ).not.toThrow();
+    pressableLabelled(tree.root, 'Switch to grid view');
   });
 });
 
 describe('empty library', () => {
   it('says there are no recipes only once the first query has returned', async () => {
     let finishQuery!: (rows: never[]) => void;
-    listRecipeCards.mockReturnValueOnce(
+    jest.mocked(listRecipeCards).mockReturnValueOnce(
       new Promise((resolve) => {
         finishQuery = resolve;
       })

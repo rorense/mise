@@ -1,10 +1,10 @@
-import { Button, ModalCard, Text } from '@/components/ui';
+import { Button, ModalCard, Text, type ButtonVariant } from '@/components/ui';
 import { space } from '@/theme/tokens';
 import { View } from 'react-native';
 
-export type AppDialogAction = {
+type AppDialogAction = {
   label: string;
-  variant?: 'default' | 'primary' | 'destructive';
+  variant?: ButtonVariant;
   onPress?: () => void | Promise<void>;
 };
 
@@ -15,6 +15,8 @@ type AppDialogProps = {
   actions?: AppDialogAction[];
   onClose: () => void;
 };
+
+export type AppDialogContent = Pick<AppDialogProps, 'title' | 'message' | 'actions'>;
 
 export function AppDialog({
   visible,
@@ -41,13 +43,7 @@ export function AppDialog({
           <Button
             key={`${action.label}-${idx}`}
             label={action.label}
-            variant={
-              action.variant === 'primary'
-                ? 'primary'
-                : action.variant === 'destructive'
-                  ? 'destructive'
-                  : 'secondary'
-            }
+            variant={action.variant ?? 'secondary'}
             onPress={async () => {
               onClose();
               try {

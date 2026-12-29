@@ -60,7 +60,7 @@ it('sends the structured recipe ahead of the text of a long page', async () => {
   complete.mockRejectedValue(new Error('stop here'));
 
   await expect(importFromUrl('https://example.com/bread', 'openai', 'key')).rejects.toThrow();
-  const request = complete.mock.calls[0][2][1].content;
+  const request = complete.mock.calls[0][3][0].content;
   expect(request).toContain('500 g flour');
   expect(request.indexOf('500 g flour')).toBeLessThan(request.indexOf('My summer in Italy'));
   expect(request.length).toBeLessThan(61_000);

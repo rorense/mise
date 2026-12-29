@@ -1,11 +1,8 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import * as ImageManipulator from 'expo-image-manipulator';
+import { newId } from '@/lib/id';
 
-/**
- * The photo folders under the document directory. `data/backup.ts` walks these
- * too when collecting and restoring photos, so it reads the list from here — a
- * third media kind then only has to be added in one place.
- */
+/** The photo folders under the document directory. Backup and photo cleanup use this list too. */
 export const MEDIA_DIRS = ['cook-photos', 'recipe-photos'] as const;
 
 export type MediaDir = (typeof MEDIA_DIRS)[number];
@@ -25,34 +22,16 @@ async function ensureMediaDir(dir: MediaDir): Promise<string> {
  * at card or hero size, so everything is resized and re-encoded on the way in
  * rather than storing the original.
  */
-async function compressAndSave(
-  dir: MediaDir,
-  sourceUri: string,
-  destFileName: string
-): Promise<string> {
+export async function compressAndSave(dir: MediaDir, sourceUri: string): Promise<string> {
   const target = await ensureMediaDir(dir);
   const manipulated = await ImageManipulator.manipulateAsync(
     sourceUri,
     [{ resize: { width: 1200 } }],
     { compress: 0.8, format: ImageManipulator.SaveFormat.JPEG }
   );
-  const dest = `${target}/${destFileName}.jpg`;
+  const dest = `${target}/${newId()}.jpg`;
   await FileSystem.copyAsync({ from: manipulated.uri, to: dest });
   return dest;
-}
-
-export function compressAndSaveCookPhoto(
-  sourceUri: string,
-  destFileName: string
-): Promise<string> {
-  return compressAndSave('cook-photos', sourceUri, destFileName);
-}
-
-export function compressAndSaveMainRecipePhoto(
-  sourceUri: string,
-  destFileName: string
-): Promise<string> {
-  return compressAndSave('recipe-photos', sourceUri, destFileName);
 }
 
 export async function estimateAppStorageBytes(): Promise<number> {
@@ -79,7 +58,7 @@ export async function estimateAppStorageBytes(): Promise<number> {
       for (const name of list) {
         await walk(`${prefix}${name}`);
       }
-    } else if (info.size != null) {
+    } else {
       total += info.size;
     }
   }

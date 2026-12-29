@@ -126,14 +126,15 @@ const MIGRATIONS: Record<number, string> = {
 };
 
 /**
- * Migrations that add a column which migration 1's `CREATE TABLE` was later
- * edited to declare. On a fresh install the baseline already has the column, so
- * the `ALTER` would fail with "duplicate column name" — these are recorded as
- * done instead of run. An install old enough to predate the column still gets
- * the real `ALTER`.
+ * Migrations whose column migration 1's `CREATE TABLE` may already have added,
+ * so running the `ALTER` would fail with "duplicate column name". They run only
+ * when the column is missing.
  *
- * Deleting an entry here breaks first launch on a clean install and nowhere
- * else, so it will not reproduce on any device that already has the database.
+ * 9: migration 1 declares the column today, so every clean install has it.
+ * 6: only builds of 1 to 4 May 2026 declared it, so installs from then have it.
+ *
+ * Deleting an entry here breaks first launch on those installs and nowhere else,
+ * so it will not reproduce on any device that already has the database.
  * `__tests__/migrations.test.ts` covers both directions.
  */
 const ADDS_COLUMN: Record<number, { table: string; column: string }> = {
@@ -167,7 +168,7 @@ export async function runMigrations(db: SQLite.SQLiteDatabase): Promise<void> {
   const row = await db.getFirstAsync<{ v: number | null }>(
     'SELECT MAX(version) AS v FROM schema_migrations'
   );
-  let current = row?.v ?? 0;
+  const current = row?.v ?? 0;
 
   const versions = Object.keys(MIGRATIONS)
     .map(Number)
@@ -176,24 +177,16 @@ export async function runMigrations(db: SQLite.SQLiteDatabase): Promise<void> {
   for (const version of versions) {
     if (version <= current) continue;
 
-    // A guarded version's column is already present on a fresh install, so its
-    // ALTER would fail. Record it as done instead of running it.
+    // A column that is already there only needs its version recorded.
     const guard = ADDS_COLUMN[version];
-    if (guard && (await hasColumn(db, guard.table, guard.column))) {
-      await db.runAsync('INSERT INTO schema_migrations (version) VALUES (?)', [version]);
-      current = version;
-      continue;
-    }
+    const isPresent = guard && (await hasColumn(db, guard.table, guard.column));
 
     // The DDL and its version row commit together. Without this a migration
     // that fails halfway leaves its statements applied but unrecorded, so the
     // next launch replays it and dies on "duplicate column" — permanently.
     await db.withTransactionAsync(async () => {
-      await db.execAsync(MIGRATIONS[version]);
-      await db.runAsync('INSERT INTO schema_migrations (version) VALUES (?)', [
-        version,
-      ]);
+      if (!isPresent) await db.execAsync(MIGRATIONS[version]);
+      await db.runAsync('INSERT INTO schema_migrations (version) VALUES (?)', [version]);
     });
-    current = version;
   }
 }

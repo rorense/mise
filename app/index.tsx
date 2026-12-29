@@ -18,7 +18,6 @@ import {
   type RecipeListItem,
 } from '@/data/recipes';
 import { drainOfflineAiQueue } from '@/lib/ai/offlineQueue';
-import type { ThemeColors } from '@/theme/colors';
 import { useTheme } from '@/theme/ThemeContext';
 import { control, elevation, radius, space } from '@/theme/tokens';
 import { Ionicons } from '@expo/vector-icons';
@@ -32,8 +31,6 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-
-export const options = { headerShown: false };
 
 const SEARCH_DEBOUNCE_MS = 300;
 const GUTTER = space.lg;
@@ -58,9 +55,8 @@ const SORT_OPTIONS: [LibrarySort, string][] = [
 ];
 
 /**
- * Builds the single spoken description for a recipe card. Without this a screen
- * reader would announce the card's fragments ("chicken", "2 cooks") with no
- * indication of what they belong to.
+ * Spoken label for a card. Favourite and want-to-cook are only icons on tiles, so
+ * they are said here.
  */
 function describeRecipeCard(item: RecipeListItem): string {
   const parts = [item.title || 'Untitled'];
@@ -145,9 +141,8 @@ export default function LibraryScreen() {
     setFilter((current) => (isSameFilter(current, next) ? { type: 'none' } : next));
   }, []);
 
-  // The library sorts want-to-cook recipes to the top, so the first one is the
-  // most likely next meal. It gets the big card while browsing; a search or a
-  // narrower filter means the user is looking for something specific instead.
+  // The first want-to-cook recipe in the current order. Hidden during a search or
+  // under any other filter, when the user is after something specific.
   const lead = useMemo(() => {
     if (debouncedQuery.trim() || (filter.type !== 'none' && filter.type !== 'want_to_cook')) {
       return null;
@@ -162,9 +157,9 @@ export default function LibraryScreen() {
 
   const renderCard = useCallback(
     ({ item }: { item: RecipeListItem }) => (
-      <RecipeTile item={item} grid={grid} colors={colors} onPress={openRecipe} />
+      <RecipeTile item={item} grid={grid} onPress={openRecipe} />
     ),
-    [grid, colors, openRecipe]
+    [grid, openRecipe]
   );
 
   // Memoised so the FlatList is not handed a fresh style object — and forced to
@@ -183,6 +178,16 @@ export default function LibraryScreen() {
       ? filter.type
       : 'other';
   const sortLabel = SORT_OPTIONS.find(([value]) => value === sort)?.[1] ?? '';
+
+  const filterChip = (next: LibraryFilter, label: string, spoken = label) => (
+    <Chip
+      key={spoken}
+      label={label}
+      accessibilityLabel={spoken}
+      active={isSameFilter(filter, next)}
+      onPress={() => toggleFilter(next)}
+    />
+  );
 
   const listHeader = (
     <View style={{ paddingHorizontal: grid ? GUTTER : 0, gap: space.md, marginBottom: CARD_GAP }}>
@@ -217,7 +222,7 @@ export default function LibraryScreen() {
           onPress={() => setGrid((g) => !g)}
         />
       </View>
-      {lead ? <LeadCard item={lead} colors={colors} onPress={openRecipe} /> : null}
+      {lead ? <LeadCard item={lead} onPress={openRecipe} /> : null}
     </View>
   );
 
@@ -432,39 +437,13 @@ export default function LibraryScreen() {
               paddingBottom: space.xs,
             }}
           >
-            <Chip
-              label="Recently cooked"
-              active={filter.type === 'recently_cooked'}
-              onPress={() => toggleFilter({ type: 'recently_cooked' })}
-            />
-            <Chip
-              label="Never cooked"
-              active={filter.type === 'never_cooked'}
-              onPress={() => toggleFilter({ type: 'never_cooked' })}
-            />
-            <Chip
-              label="Archived"
-              active={filter.type === 'archived'}
-              onPress={() => toggleFilter({ type: 'archived' })}
-            />
-            {tags.map((t) => (
-              <Chip
-                key={`tag-${t}`}
-                label={`# ${t}`}
-                accessibilityLabel={`Tag ${t}`}
-                active={filter.type === 'tag' && filter.tag === t}
-                onPress={() => toggleFilter({ type: 'tag', tag: t })}
-              />
-            ))}
-            {cuisines.map((c) => (
-              <Chip
-                key={`cuisine-${c}`}
-                label={c}
-                accessibilityLabel={`Cuisine ${c}`}
-                active={filter.type === 'cuisine' && filter.cuisine === c}
-                onPress={() => toggleFilter({ type: 'cuisine', cuisine: c })}
-              />
-            ))}
+            {filterChip({ type: 'recently_cooked' }, 'Recently cooked')}
+            {filterChip({ type: 'never_cooked' }, 'Never cooked')}
+            {filterChip({ type: 'archived' }, 'Archived')}
+            {tags.map((tag) => filterChip({ type: 'tag', tag }, `# ${tag}`, `Tag ${tag}`))}
+            {cuisines.map((cuisine) =>
+              filterChip({ type: 'cuisine', cuisine }, cuisine, `Cuisine ${cuisine}`)
+            )}
           </View>
         </ScrollView>
         <Button
@@ -482,13 +461,13 @@ export default function LibraryScreen() {
 /** The next want-to-cook recipe, full width with its title on the photo. */
 function LeadCard({
   item,
-  colors,
   onPress,
 }: {
   item: RecipeListItem;
-  colors: ThemeColors;
   onPress: (id: string) => void;
 }) {
+  const { colors } = useTheme();
+
   return (
     <Pressable
       accessibilityRole="button"
@@ -549,22 +528,18 @@ function LeadCard({
   );
 }
 
-/**
- * Photo on top, words underneath: titles no longer fight the picture for
- * contrast. Memoised so a keystroke in the search field re-renders the list
- * shell without re-rendering every visible tile.
- */
+/** Memoised so typing in the search field does not re-render every visible tile. */
 const RecipeTile = memo(function RecipeTile({
   item,
   grid,
-  colors,
   onPress,
 }: {
   item: RecipeListItem;
   grid: boolean;
-  colors: ThemeColors;
   onPress: (id: string) => void;
 }) {
+  const { colors } = useTheme();
+
   return (
     <Pressable
       accessibilityRole="button"
@@ -582,8 +557,7 @@ const RecipeTile = memo(function RecipeTile({
         pressedStyle(pressed, 0.85),
       ]}
     >
-      {/* `aspectRatio` rather than a fixed height: a hard 170 stretched the
-          photo on wide screens and at large system font scales. */}
+      {/* aspectRatio, not a fixed height, so the photo scales with screen width. */}
       <View
         style={{
           aspectRatio: grid ? 1 : 16 / 10,

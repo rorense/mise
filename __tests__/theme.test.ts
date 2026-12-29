@@ -2,9 +2,8 @@ import { palette, type ThemeColors } from '@/theme/colors';
 import { radius, space, typeScale } from '@/theme/tokens';
 
 /**
- * The palette makes a specific promise — every foreground/background pairing
- * clears WCAG AA. These tests hold it to that, so a future colour tweak that
- * looks fine on one device cannot quietly drop text below legibility.
+ * Holds every pair in TEXT_PAIRS to WCAG AA, so a colour tweak that looks fine
+ * on one device cannot quietly drop text below legibility.
  */
 
 function srgbChannel(value8Bit: number): number {
@@ -13,18 +12,10 @@ function srgbChannel(value8Bit: number): number {
 }
 
 function parseHex(hex: string): [number, number, number] {
-  const clean = hex.replace('#', '');
-  const full =
-    clean.length === 3
-      ? clean
-          .split('')
-          .map((ch) => ch + ch)
-          .join('')
-      : clean;
   return [
-    parseInt(full.slice(0, 2), 16),
-    parseInt(full.slice(2, 4), 16),
-    parseInt(full.slice(4, 6), 16),
+    parseInt(hex.slice(1, 3), 16),
+    parseInt(hex.slice(3, 5), 16),
+    parseInt(hex.slice(5, 7), 16),
   ];
 }
 

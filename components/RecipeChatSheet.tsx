@@ -10,15 +10,9 @@ import {
   BottomSheetModal,
   BottomSheetScrollView,
   BottomSheetTextInput,
+  type BottomSheetBackdropProps,
 } from '@gorhom/bottom-sheet';
-import React, {
-  forwardRef,
-  useCallback,
-  useImperativeHandle,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { useImperativeHandle, useRef, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -34,30 +28,29 @@ export type RecipeChatSheetRef = {
 /** Height of the pinned composer, so the scroll area can clear it. */
 const COMPOSER_HEIGHT = 108;
 
-export const RecipeChatSheet = forwardRef<RecipeChatSheetRef>(function RecipeChatSheet(_, ref) {
+const SNAP_POINTS = ['55%', '90%'];
+
+function renderBackdrop(props: BottomSheetBackdropProps) {
+  return <BottomSheetBackdrop {...props} disappearsOnIndex={-1} appearsOnIndex={0} />;
+}
+
+export function RecipeChatSheet({ ref }: { ref: React.Ref<RecipeChatSheetRef> }) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const modalRef = useRef<BottomSheetModal>(null);
-  const snapPoints = useMemo(() => ['55%', '90%'], []);
   const [messages, setMessages] = useState<LlmMessage[]>([]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
-  const keyRef = useRef('');
-  const providerRef = useRef<AiProvider>('openai');
-  const [ctx, setCtx] = useState<{ recipe: Recipe; servings: number } | null>(null);
-
-  const renderBackdrop = useCallback(
-    (props: React.ComponentProps<typeof BottomSheetBackdrop>) => (
-      <BottomSheetBackdrop {...props} disappearsOnIndex={-1} appearsOnIndex={0} />
-    ),
-    []
-  );
+  const [ctx, setCtx] = useState<{
+    recipe: Recipe;
+    servings: number;
+    provider: AiProvider;
+    apiKey: string;
+  } | null>(null);
 
   useImperativeHandle(ref, () => ({
-    present(recipe, servings, provider, key) {
-      keyRef.current = key;
-      providerRef.current = provider;
-      setCtx({ recipe, servings });
+    present(recipe, servings, provider, apiKey) {
+      setCtx({ recipe, servings, provider, apiKey });
       setMessages([]);
       setInput('');
       modalRef.current?.present();
@@ -69,18 +62,14 @@ export const RecipeChatSheet = forwardRef<RecipeChatSheetRef>(function RecipeCha
     // `busy` guard: without it, repeated taps fire concurrent requests whose
     // replies append out of order.
     if (!trimmed || !ctx || busy) return;
-    const sys = recipeToChatSystemPrompt(ctx.recipe, ctx.servings);
+    const system = recipeToChatSystemPrompt(ctx.recipe, ctx.servings);
     const nextUser: LlmMessage = { role: 'user', content: trimmed };
     const history = [...messages, nextUser].slice(-20);
     setMessages([...messages, nextUser]);
     setInput('');
     setBusy(true);
     try {
-      const reply = await llmCompletion(
-        providerRef.current,
-        keyRef.current,
-        [{ role: 'system', content: sys }, ...history]
-      );
+      const reply = await llmCompletion(ctx.provider, ctx.apiKey, system, history);
       setMessages((m) => [...m, { role: 'assistant', content: reply }]);
     } catch (error) {
       const text =
@@ -104,13 +93,11 @@ export const RecipeChatSheet = forwardRef<RecipeChatSheetRef>(function RecipeCha
       ? ['Can I freeze the dough?', 'Why rest the dough?', 'Whole-wheat swap?']
       : ['Good substitutions?', 'Make it dairy-free?', "What does 'fold' mean here?"];
 
-  const sendDisabled = busy || input.trim().length === 0;
-
   return (
     <BottomSheetModal
       ref={modalRef}
       index={0}
-      snapPoints={snapPoints}
+      snapPoints={SNAP_POINTS}
       backdropComponent={renderBackdrop}
       onDismiss={() => {
         setMessages([]);
@@ -164,9 +151,8 @@ export const RecipeChatSheet = forwardRef<RecipeChatSheetRef>(function RecipeCha
                 alignSelf: fromUser ? 'flex-end' : 'flex-start',
                 backgroundColor: fromUser ? colors.primarySoft : colors.surfaceMuted,
                 padding: space.md,
-                // Squaring off the corner nearest the speaker is what makes the
-                // two sides readable at a glance without a label.
                 borderRadius: radius.lg,
+                // Square the corner nearest the speaker.
                 borderBottomRightRadius: fromUser ? radius.xs : radius.lg,
                 borderBottomLeftRadius: fromUser ? radius.lg : radius.xs,
                 maxWidth: '90%',
@@ -226,11 +212,11 @@ export const RecipeChatSheet = forwardRef<RecipeChatSheetRef>(function RecipeCha
         <Button
           label="Send"
           onPress={() => send(input)}
-          disabled={sendDisabled}
+          disabled={!input.trim()}
           loading={busy}
           accessibilityLabel="Send message"
         />
       </View>
     </BottomSheetModal>
   );
-});
+}

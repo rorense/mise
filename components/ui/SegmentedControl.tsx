@@ -24,8 +24,7 @@ export type SegmentedControlProps<T extends string> = {
 
 /**
  * A one-of-N switch: a sunken track with the chosen option raised onto a
- * surface-coloured pill. An option's icon keeps the accent colour in both
- * states, so a marker like the want-to-cook flame reads the same everywhere.
+ * surface-coloured pill. Option icons keep the accent colour in both states.
  */
 export function SegmentedControl<T extends string>({
   value,

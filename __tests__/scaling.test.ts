@@ -8,7 +8,8 @@ import {
   splitIngredientSections,
   stepServings,
 } from '@/domain/scaling';
-import type { Ingredient } from '@/types/recipe';
+import { ingredient } from '@/test-utils/ingredient';
+import type { Ingredient, ScalableQuantity } from '@/types/recipe';
 
 describe('scaleQuantity', () => {
   it('scales linearly', () => {
@@ -18,60 +19,24 @@ describe('scaleQuantity', () => {
 
 describe('scaleForIngredient', () => {
   it('keeps non-scalable quantities', () => {
-    const ing: Ingredient = {
-      id: '1',
-      quantity: 5,
-      unit: 'g',
-      name: 'salt',
-      scalable: false,
-      amountMode: 'exact',
-      sortOrder: 0,
-    };
-    expect(scaleForIngredient(ing, 4, 8)).toBe(5);
+    const salt = ingredient({ quantity: 5, unit: 'g', name: 'salt', scalable: false });
+    expect(scaleForIngredient(salt, 4, 8)).toBe(5);
   });
 
   it('rounds eggs to whole numbers', () => {
-    const ing: Ingredient = {
-      id: '1',
-      quantity: 3,
-      unit: null,
-      name: 'free-range eggs',
-      scalable: true,
-      amountMode: 'exact',
-      sortOrder: 0,
-    };
-    expect(scaleForIngredient(ing, 4, 1)).toBe(1);
+    const eggs = ingredient({ quantity: 3, name: 'free-range eggs', scalable: true });
+    expect(scaleForIngredient(eggs, 4, 1)).toBe(1);
   });
+});
 
-  it('keeps to-taste ingredients unscaled at display amount', () => {
-    const ing: Ingredient = {
-      id: '1',
-      quantity: 0,
-      unit: null,
-      name: 'salt',
-      scalable: false,
-      amountMode: 'to_taste',
-      sortOrder: 0,
-    };
-    expect(scaleForIngredient(ing, 4, 10)).toBe(0);
-  });
+it('shows a to-taste ingredient without its stored amount', () => {
+  const salt = ingredient({ quantity: 2, name: 'salt', scalable: true, amountMode: 'to_taste' });
+  expect(formatIngredientAmount(salt, 4, 10)).toBe('to taste');
 });
 
 describe('counted ingredients', () => {
   const amount = (quantity: number, from: number, to: number, unit: string | null = null) =>
-    formatIngredientAmount(
-      {
-        id: '1',
-        quantity,
-        unit,
-        name: 'onion',
-        scalable: true,
-        amountMode: 'exact',
-        sortOrder: 0,
-      },
-      from,
-      to
-    );
+    formatIngredientAmount(ingredient({ quantity, unit, name: 'onion', scalable: true }), from, to);
 
   it.each([
     [0.5, '1/2'],
@@ -144,55 +109,32 @@ describe('formatQuantity', () => {
 });
 
 describe('renderStepInstruction', () => {
+  const qty = (baseQuantity: number, unit: string): ScalableQuantity => ({
+    placeholder: '{{qty_1}}',
+    baseQuantity,
+    unit,
+  });
+  const render = (
+    instruction: string,
+    scalableQuantities: ScalableQuantity[],
+    from: number,
+    to: number
+  ) => renderStepInstruction({ id: 's1', order: 0, instruction, scalableQuantities }, from, to);
+
   it('scales a quantity whose unit already follows it in the text', () => {
-    expect(
-      renderStepInstruction(
-        {
-          id: 's1',
-          order: 0,
-          instruction: 'Add {{qty_1}} g sugar and mix.',
-          scalableQuantities: [
-            { placeholder: '{{qty_1}}', baseQuantity: 100, unit: 'g' },
-          ],
-        },
-        4,
-        2
-      )
-    ).toBe('Add 50 g sugar and mix.');
+    expect(render('Add {{qty_1}} g sugar and mix.', [qty(100, 'g')], 4, 2)).toBe(
+      'Add 50 g sugar and mix.'
+    );
   });
 
   it('supplies the unit when the placeholder stands alone', () => {
-    expect(
-      renderStepInstruction(
-        {
-          id: 's2',
-          order: 0,
-          instruction: 'Whisk in {{qty_1}}.',
-          scalableQuantities: [
-            { placeholder: '{{qty_1}}', baseQuantity: 30, unit: 'ml' },
-          ],
-        },
-        2,
-        4
-      )
-    ).toBe('Whisk in 60 ml.');
+    expect(render('Whisk in {{qty_1}}.', [qty(30, 'ml')], 2, 4)).toBe('Whisk in 60 ml.');
   });
 
   it('uses kitchen fractions for spoon and cup units', () => {
-    expect(
-      renderStepInstruction(
-        {
-          id: 's3',
-          order: 0,
-          instruction: 'Stir in {{qty_1}} tsp vanilla.',
-          scalableQuantities: [
-            { placeholder: '{{qty_1}}', baseQuantity: 1, unit: 'tsp' },
-          ],
-        },
-        4,
-        2
-      )
-    ).toBe('Stir in 1/2 tsp vanilla.');
+    expect(render('Stir in {{qty_1}} tsp vanilla.', [qty(1, 'tsp')], 4, 2)).toBe(
+      'Stir in 1/2 tsp vanilla.'
+    );
   });
 
   it.each([
@@ -201,126 +143,45 @@ describe('renderStepInstruction', () => {
     ['Add {{qty_1}} cup milk.', 0.25, '', 'Add 3/8 cup milk.'],
     ['Add {{qty_1}} g flour.', 25, '', 'Add 37.5 g flour.'],
   ])('scales "%s" from %d with unit "%s"', (instruction, baseQuantity, unit, expected) => {
-    expect(
-      renderStepInstruction(
-        {
-          id: 's7',
-          order: 0,
-          instruction,
-          scalableQuantities: [{ placeholder: '{{qty_1}}', baseQuantity, unit }],
-        },
-        4,
-        6
-      )
-    ).toBe(expected);
+    expect(render(instruction, [qty(baseQuantity, unit)], 4, 6)).toBe(expected);
   });
 
   it('substitutes every occurrence of the same placeholder', () => {
-    expect(
-      renderStepInstruction(
-        {
-          id: 's4',
-          order: 0,
-          instruction: 'Add {{qty_1}} g now and {{qty_1}} g later.',
-          scalableQuantities: [
-            { placeholder: '{{qty_1}}', baseQuantity: 20, unit: 'g' },
-          ],
-        },
-        2,
-        4
-      )
-    ).toBe('Add 40 g now and 40 g later.');
+    expect(render('Add {{qty_1}} g now and {{qty_1}} g later.', [qty(20, 'g')], 2, 4)).toBe(
+      'Add 40 g now and 40 g later.'
+    );
   });
 
   it('never leaks an unmatched placeholder into the rendered step', () => {
-    expect(
-      renderStepInstruction(
-        {
-          id: 's5',
-          order: 0,
-          instruction: 'Fold in {{qty_9}} gently.',
-          scalableQuantities: [],
-        },
-        4,
-        4
-      )
-    ).toBe('Fold in gently.');
+    expect(render('Fold in {{qty_9}} gently.', [], 4, 4)).toBe('Fold in gently.');
   });
 
   it('leaves steps without placeholders untouched', () => {
-    expect(
-      renderStepInstruction(
-        {
-          id: 's6',
-          order: 0,
-          instruction: 'Rest the dough for 20 minutes.',
-          scalableQuantities: [],
-        },
-        4,
-        8
-      )
-    ).toBe('Rest the dough for 20 minutes.');
+    expect(render('Rest the dough for 20 minutes.', [], 4, 8)).toBe(
+      'Rest the dough for 20 minutes.'
+    );
   });
 });
 
 describe('splitIngredientSections', () => {
   it('treats zero-quantity heading rows as section titles', () => {
-    const ingredients: Ingredient[] = [
-      {
-        id: 'h1',
-        quantity: 0,
-        unit: null,
-        name: 'Sponge Cake',
-        scalable: false,
-        amountMode: 'exact',
-        isSectionHeading: true,
-        sortOrder: 0,
-      },
-      {
-        id: 'i1',
-        quantity: 40,
-        unit: 'g',
-        name: 'flour',
-        scalable: true,
-        amountMode: 'exact',
-        sortOrder: 1,
-      },
-      {
-        id: 'h2',
-        quantity: 0,
-        unit: null,
-        name: 'Simple Syrup:',
-        scalable: false,
-        amountMode: 'exact',
-        sortOrder: 2,
-      },
-      {
-        id: 'i2',
-        quantity: 100,
-        unit: 'g',
-        name: 'sugar',
-        scalable: true,
-        amountMode: 'exact',
-        sortOrder: 3,
-      },
-    ];
-
-    expect(splitIngredientSections(ingredients)).toEqual([
-      { title: 'Sponge Cake', ingredients: [ingredients[1]] },
-      { title: 'Simple Syrup', ingredients: [ingredients[3]] },
+    const flour = ingredient({ quantity: 40, unit: 'g', name: 'flour' });
+    const sugar = ingredient({ quantity: 100, unit: 'g', name: 'sugar' });
+    expect(
+      splitIngredientSections([
+        ingredient({ name: 'Sponge Cake', isSectionHeading: true }),
+        flour,
+        ingredient({ name: 'Simple Syrup:' }),
+        sugar,
+      ])
+    ).toEqual([
+      { title: 'Sponge Cake', ingredients: [flour] },
+      { title: 'Simple Syrup', ingredients: [sugar] },
     ]);
   });
 
-  const row = (name: string, quantity = 0): Ingredient => ({
-    id: name,
-    quantity,
-    unit: null,
-    name,
-    scalable: quantity > 0,
-    amountMode: 'exact',
-    isSectionHeading: quantity === 0,
-    sortOrder: 0,
-  });
+  const row = (name: string, quantity = 0): Ingredient =>
+    ingredient({ quantity, name, isSectionHeading: quantity === 0 });
   const outline = (...rows: Ingredient[]) =>
     splitIngredientSections(rows).map((s) => [s.title, ...s.ingredients.map((i) => i.name)]);
 
@@ -343,84 +204,27 @@ describe('splitIngredientSections', () => {
   });
 
   it('treats numbered heading rows as section titles', () => {
-    const ingredients: Ingredient[] = [
-      {
-        id: 'h1',
-        quantity: 0,
-        unit: null,
-        name: '1. Broth Base',
-        scalable: false,
-        amountMode: 'exact',
-        sortOrder: 0,
-      },
-      {
-        id: 'i1',
-        quantity: 1500,
-        unit: 'g',
-        name: 'pork spare ribs',
-        scalable: true,
-        amountMode: 'exact',
-        sortOrder: 1,
-      },
-    ];
-
-    expect(splitIngredientSections(ingredients)).toEqual([
-      { title: '1. Broth Base', ingredients: [ingredients[1]] },
+    const ribs = ingredient({ quantity: 1500, unit: 'g', name: 'pork spare ribs' });
+    expect(splitIngredientSections([ingredient({ name: '1. Broth Base' }), ribs])).toEqual([
+      { title: '1. Broth Base', ingredients: [ribs] },
     ]);
   });
 
   it('does not treat plain ingredient labels as section titles', () => {
-    const ingredients: Ingredient[] = [
-      {
-        id: 'i1',
-        quantity: 0,
-        unit: null,
-        name: 'salt',
-        scalable: false,
-        amountMode: 'exact',
-        sortOrder: 0,
-      },
-      {
-        id: 'i2',
-        quantity: 200,
-        unit: 'g',
-        name: 'potatoes',
-        scalable: true,
-        amountMode: 'exact',
-        sortOrder: 1,
-      },
+    const ingredients = [
+      ingredient({ name: 'salt' }),
+      ingredient({ quantity: 200, unit: 'g', name: 'potatoes' }),
     ];
-
-    expect(splitIngredientSections(ingredients)).toEqual([
-      { title: null, ingredients },
-    ]);
+    expect(splitIngredientSections(ingredients)).toEqual([{ title: null, ingredients }]);
   });
 });
 
 describe('buildChatIngredientLines', () => {
   it('preserves section headings in chat ingredient output', () => {
-    const ingredients: Ingredient[] = [
-      {
-        id: 'h1',
-        quantity: 0,
-        unit: null,
-        name: 'Sponge Cake',
-        scalable: false,
-        amountMode: 'exact',
-        isSectionHeading: true,
-        sortOrder: 0,
-      },
-      {
-        id: 'i1',
-        quantity: 40,
-        unit: 'g',
-        name: 'flour',
-        scalable: true,
-        amountMode: 'exact',
-        sortOrder: 1,
-      },
+    const ingredients = [
+      ingredient({ name: 'Sponge Cake', isSectionHeading: true }),
+      ingredient({ quantity: 40, unit: 'g', name: 'flour', scalable: true }),
     ];
-
     expect(buildChatIngredientLines(ingredients, 4, 4)).toBe('Sponge Cake:\n- 40 g flour');
   });
 });

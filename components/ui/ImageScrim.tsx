@@ -15,7 +15,7 @@ export type ImageScrimProps = {
 /**
  * A gradient wash that keeps `onImage` text legible over an arbitrary photo.
  *
- * A flat 40% black — what the recipe cards used before — guarantees nothing:
+ * A flat 40% black guarantees nothing:
  * over a pale photo the title still lands near 2:1. Ramping to 68% at the text
  * edge holds contrast without dimming the whole image.
  *

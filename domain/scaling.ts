@@ -1,21 +1,19 @@
 import type { Ingredient, ScalableQuantity, Step } from '@/types/recipe';
 
-const COUNTABLE_UNITS = new Set(
-  [
-    '',
-    'piece',
-    'pieces',
-    'whole',
-    'clove',
-    'cloves',
-    'leaf',
-    'leaves',
-    'sprig',
-    'sprigs',
-    'strip',
-    'strips',
-  ].map((u) => u.toLowerCase())
-);
+const COUNTABLE_UNITS = new Set([
+  '',
+  'piece',
+  'pieces',
+  'whole',
+  'clove',
+  'cloves',
+  'leaf',
+  'leaves',
+  'sprig',
+  'sprigs',
+  'strip',
+  'strips',
+]);
 
 const UNIT_ALIASES: Record<string, string[]> = {
   g: ['g', 'gram', 'grams'],
@@ -25,7 +23,6 @@ const UNIT_ALIASES: Record<string, string[]> = {
   tsp: ['tsp', 'teaspoon', 'teaspoons'],
   tbsp: ['tbsp', 'tbs', 'tablespoon', 'tablespoons'],
   cup: ['cup', 'cups'],
-  x: ['x'],
 };
 
 /** Counted rather than measured: eggs, cloves, or half an onion. */
@@ -38,9 +35,6 @@ function escapeRegExp(value: string): string {
 }
 
 function formatNumericQuantity(quantity: number): string {
-  if (Math.abs(quantity - Math.round(quantity)) < Number.EPSILON) {
-    return String(Math.round(quantity));
-  }
   return String(Number(quantity.toFixed(2)));
 }
 
@@ -141,7 +135,7 @@ function substitutePlaceholder(
     const quantity = scaleAmount(baseQuantity, unit, baseServings, currentServings);
     const rendered = beginsWithUnit(following, unit)
       ? formatQuantityValue(quantity, unit)
-      : formatQuantity(quantity, unit || null);
+      : formatQuantity(quantity, unit);
     out += rendered + following;
   }
   return out;
@@ -202,7 +196,6 @@ export function scaleForIngredient(
   baseServings: number,
   currentServings: number
 ): number {
-  if (ingredient.amountMode === 'to_taste') return 0;
   if (!ingredient.scalable) return ingredient.quantity;
   return scaleAmount(ingredient.quantity, ingredient.unit, baseServings, currentServings);
 }
@@ -248,7 +241,6 @@ export function formatIngredientAmount(
  */
 export function isSectionHeadingLabel(name: string): boolean {
   const trimmed = name.trim();
-  if (!trimmed) return false;
   if (/to taste/i.test(trimmed)) return false;
   // Numbering such as "1) Dough" or "1 - Dough", not "2-3 bay leaves" or "1-inch".
   if (/^\d+\s*(?:[):]|\.(?!\d)|-\s+(?!\d))/.test(trimmed)) return true;
@@ -260,12 +252,10 @@ export function isSectionHeadingLabel(name: string): boolean {
 
 export function isIngredientSectionHeading(ingredient: Ingredient): boolean {
   if (ingredient.isSectionHeading === true) return true;
-  const name = ingredient.name.trim();
-  if (!name) return false;
   if (ingredient.amountMode !== 'exact') return false;
   if (ingredient.quantity > 0) return false;
   if (ingredient.unit) return false;
-  return isSectionHeadingLabel(name);
+  return isSectionHeadingLabel(ingredient.name);
 }
 
 export function normalizeSectionTitle(raw: string): string {
@@ -335,7 +325,7 @@ export function buildChatIngredientLines(
   const lines: string[] = [];
   const sections = splitIngredientSections(ingredients);
   sections.forEach((section, sectionIdx) => {
-    if (sectionIdx > 0 && lines.length > 0) {
+    if (sectionIdx > 0) {
       lines.push('');
     }
     if (section.title) {
@@ -349,25 +339,4 @@ export function buildChatIngredientLines(
     });
   });
   return lines.join('\n');
-}
-
-export function buildSystemPrompt(
-  recipeTitle: string,
-  baseServings: number,
-  currentServings: number,
-  ingredientsBlock: string,
-  stepsBlock: string
-): string {
-  return `You are a helpful cooking assistant. The user is cooking this recipe:
-
-Title: ${recipeTitle}
-Servings: ${currentServings} (recipe written for ${baseServings})
-
-Ingredients:
-${ingredientsBlock}
-
-Steps:
-${stepsBlock}
-
-Answer questions about this recipe concisely and practically. All measurements should remain in metric.`;
 }

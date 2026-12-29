@@ -25,14 +25,10 @@ describe('claudeCompletion', () => {
       ],
     });
 
-    const out = await claudeCompletion(
-      'sk-test',
-      [
-        { role: 'system', content: 'Rules A' },
-        { role: 'assistant', content: 'stale reply left by history trimming' },
-        { role: 'user', content: 'Extract this' },
-      ]
-    );
+    const out = await claudeCompletion('sk-test', 'Rules A', [
+      { role: 'assistant', content: 'stale reply left by history trimming' },
+      { role: 'user', content: 'Extract this' },
+    ]);
 
     expect(out).toBe('{"title":"Curry"}');
     const body = mockCreate.mock.calls[0][0];
@@ -47,7 +43,7 @@ describe('claudeCompletion', () => {
   it('turns a refusal into a readable error', async () => {
     mockCreate.mockResolvedValue({ stop_reason: 'refusal', content: [] });
     await expect(
-      claudeCompletion('sk-test', [{ role: 'user', content: 'hi' }])
+      claudeCompletion('sk-test', 'Rules', [{ role: 'user', content: 'hi' }])
     ).rejects.toThrow('Claude declined this request.');
   });
 });

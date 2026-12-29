@@ -1,7 +1,6 @@
 import { parseQuantityValue, spellOutFractions } from '@/domain/quantity';
 
 export type StepTimerPreset = {
-  key: string;
   label: string;
   seconds: number;
 };
@@ -49,7 +48,7 @@ export function extractStepTimerPresets(instruction: string): StepTimerPreset[] 
   for (const { max, unit } of findDurations(instruction)) {
     const seconds = Math.round(max * SECONDS_PER_UNIT[unit]);
     if (seconds > 0 && !presets.has(seconds)) {
-      presets.set(seconds, { key: String(seconds), label: timerLabel(max, unit), seconds });
+      presets.set(seconds, { label: timerLabel(max, unit), seconds });
     }
   }
   return [...presets.values()].slice(0, 3);

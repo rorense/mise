@@ -27,11 +27,10 @@ export function FullscreenImageViewer({ imageUri, onClose }: FullscreenImageView
       animationType="fade"
       statusBarTranslucent
       navigationBarTranslucent
-      presentationStyle="overFullScreen"
       onRequestClose={onClose}
     >
       <View style={{ flex: 1, backgroundColor: '#000000' }}>
-        <StatusBar hidden={!!imageUri} />
+        <StatusBar hidden />
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Close photo"

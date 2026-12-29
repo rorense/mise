@@ -12,7 +12,7 @@ export type IconButtonProps = {
   accessibilityLabel: string;
   onPress: () => void;
   accessibilityHint?: string;
-  accessibilityState?: { selected?: boolean; disabled?: boolean; expanded?: boolean };
+  accessibilityState?: { selected?: boolean; expanded?: boolean };
   variant?: IconButtonVariant;
   /** Rendered diameter. The tap target is padded out to 48 regardless. */
   size?: number;
@@ -35,11 +35,11 @@ export function IconButton({
 }: IconButtonProps) {
   const { colors } = useTheme();
 
-  const tone: Record<IconButtonVariant, { bg: string; fg: string; border: string }> = {
-    surface: { bg: colors.surfaceMuted, fg: colors.textPrimary, border: 'transparent' },
-    ghost: { bg: 'transparent', fg: colors.textPrimary, border: 'transparent' },
-    accent: { bg: colors.primarySoft, fg: colors.onPrimarySoft, border: 'transparent' },
-    onImage: { bg: colors.imageChrome, fg: colors.onImage, border: 'transparent' },
+  const tone: Record<IconButtonVariant, { bg: string; fg: string }> = {
+    surface: { bg: colors.surfaceMuted, fg: colors.textPrimary },
+    ghost: { bg: 'transparent', fg: colors.textPrimary },
+    accent: { bg: colors.primarySoft, fg: colors.onPrimarySoft },
+    onImage: { bg: colors.imageChrome, fg: colors.onImage },
   };
   const t = tone[variant];
 
@@ -61,8 +61,6 @@ export function IconButton({
           alignItems: 'center',
           justifyContent: 'center',
           backgroundColor: t.bg,
-          borderWidth: t.border === 'transparent' ? 0 : 1,
-          borderColor: t.border,
           opacity: disabled ? 0.45 : 1,
         },
         !disabled && pressedStyle(pressed),

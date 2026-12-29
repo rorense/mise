@@ -25,6 +25,8 @@ Rules:
 
 const UNITS = new Set(['g', 'kg', 'ml', 'l', 'cup', 'cups', 'tsp', 'tbsp', 'pinch']);
 
+const MIN_CONFIDENCE = 0.7;
+
 /** An amount above zero, to two decimals. Some models send numbers as text. */
 function parseAmount(raw: unknown): number | null {
   if (typeof raw !== 'number' && typeof raw !== 'string') return null;
@@ -60,8 +62,7 @@ function dedupeSuggestions(
 function parseSuggestions(
   raw: string,
   recipe: Recipe,
-  note: string,
-  minConfidence: number
+  note: string
 ): RecipeAdjustmentSuggestion[] {
   // Throws on an unreadable reply, so the queue tries again. An empty list is a
   // real answer: the note suggests no changes.
@@ -77,7 +78,7 @@ function parseSuggestions(
 
   for (const row of parsed.suggestions) {
     if (!isRecord(row)) continue;
-    const type = typeof row.type === 'string' ? row.type : '';
+    const { type } = row;
     const reason = typeof row.reason === 'string' ? row.reason.trim() : '';
     const noteEvidence =
       typeof row.noteEvidence === 'string' ? row.noteEvidence.trim() : '';
@@ -86,7 +87,7 @@ function parseSuggestions(
       !reason ||
       !noteEvidence ||
       !Number.isFinite(confidence) ||
-      confidence < minConfidence ||
+      confidence < MIN_CONFIDENCE ||
       confidence > 1 ||
       !textContainsEvidence(note, noteEvidence)
     ) {
@@ -149,8 +150,7 @@ function buildUserPrompt(recipe: Recipe, note: string): string {
     )
     .join('\n');
 
-  const steps = [...recipe.steps]
-    .sort((a, b) => a.order - b.order)
+  const steps = recipe.steps
     .map((step, idx) => `${idx + 1}. ${step.id} | ${step.instruction}`)
     .join('\n');
 
@@ -171,16 +171,10 @@ export async function suggestRecipeAdjustmentsFromCookNote(params: {
   note: string;
   provider: AiProvider;
   apiKey: string;
-  minConfidence?: number;
 }): Promise<RecipeAdjustmentSuggestion[]> {
-  const minConfidence = params.minConfidence ?? 0.7;
-  const raw = await llmCompletion(
-    params.provider,
-    params.apiKey,
-    [
-      { role: 'system', content: SYSTEM },
-      { role: 'user', content: buildUserPrompt(params.recipe, params.note) },
-    ]
-  );
-  return parseSuggestions(raw, params.recipe, params.note, minConfidence);
+  const { recipe, note, provider, apiKey } = params;
+  const raw = await llmCompletion(provider, apiKey, SYSTEM, [
+    { role: 'user', content: buildUserPrompt(recipe, note) },
+  ]);
+  return parseSuggestions(raw, recipe, note);
 }
