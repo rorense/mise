@@ -17,33 +17,11 @@ type BackupPhoto = {
   data: string;
 };
 
-export type BackupPayload = {
-  version: 1;
-  exportedAt: string;
-  settings: {
-    appearance: 'system' | 'light' | 'dark' | null;
-    unitsDisplay: 'compact';
-  };
-  photos: BackupPhoto[];
-  tables: {
-    recipes: BackupRow[];
-    ingredients: BackupRow[];
-    steps: BackupRow[];
-    tags: BackupRow[];
-    recipe_tags: BackupRow[];
-    cook_logs: BackupRow[];
-    recipe_adjustments: BackupRow[];
-    recipe_versions: BackupRow[];
-    queued_ai_actions: BackupRow[];
-  };
-};
-
-type BackupRow = Record<string, string | number | null>;
-
 /**
- * Every table restore clears. `recipe_adjustments` must stay in this list: if it
- * is omitted, restore deletes the recipes but leaves the adjustment rows that
- * point at them, and SQLite does not re-validate foreign keys on existing rows.
+ * Every table a backup holds and restore clears. `recipe_adjustments` must stay
+ * in this list: if it is omitted, restore deletes the recipes but leaves the
+ * adjustment rows that point at them, and SQLite does not re-validate foreign
+ * keys on existing rows.
  */
 const TABLES = [
   'recipes',
@@ -56,6 +34,28 @@ const TABLES = [
   'recipe_versions',
   'queued_ai_actions',
 ] as const;
+
+/** Added after the first release, so a backup from an earlier build may lack them. */
+const LATER_TABLES: readonly string[] = [
+  'recipe_adjustments',
+  'recipe_versions',
+  'queued_ai_actions',
+];
+
+type BackupRow = Record<string, string | number | null>;
+
+type BackupTables = Record<(typeof TABLES)[number], BackupRow[]>;
+
+export type BackupPayload = {
+  version: 1;
+  exportedAt: string;
+  settings: {
+    appearance: 'system' | 'light' | 'dark' | null;
+    unitsDisplay: 'compact';
+  };
+  photos: BackupPhoto[];
+  tables: BackupTables;
+};
 
 export type BackupSummary = {
   exportedAt: string;
@@ -153,45 +153,18 @@ function localPhotoUri(
 export async function exportBackupToFile(uri: string): Promise<{ skippedPhotos: number }> {
   const db = await getDatabase();
   const appearance = await getAppearance();
-  const [
-    recipes,
-    ingredients,
-    steps,
-    tags,
-    recipeTags,
-    cookLogs,
-    recipeAdjustments,
-    recipeVersions,
-    queuedAiActions,
-  ] = await Promise.all([
-    db.getAllAsync<BackupRow>('SELECT * FROM recipes'),
-    db.getAllAsync<BackupRow>('SELECT * FROM ingredients'),
-    db.getAllAsync<BackupRow>('SELECT * FROM steps'),
-    db.getAllAsync<BackupRow>('SELECT * FROM tags'),
-    db.getAllAsync<BackupRow>('SELECT * FROM recipe_tags'),
-    db.getAllAsync<BackupRow>('SELECT * FROM cook_logs'),
-    db.getAllAsync<BackupRow>('SELECT * FROM recipe_adjustments'),
-    db.getAllAsync<BackupRow>('SELECT * FROM recipe_versions'),
-    db.getAllAsync<BackupRow>('SELECT * FROM queued_ai_actions'),
-  ]);
   const settings: BackupPayload['settings'] = { appearance, unitsDisplay: 'compact' };
-  const tables: BackupPayload['tables'] = {
-    recipes,
-    ingredients,
-    steps,
-    tags,
-    recipe_tags: recipeTags,
-    cook_logs: cookLogs,
-    recipe_adjustments: recipeAdjustments,
-    recipe_versions: recipeVersions,
-    queued_ai_actions: queuedAiActions,
-  };
+  const tables = {} as BackupTables;
+  for (const table of TABLES) {
+    tables[table] = await db.getAllAsync<BackupRow>(`SELECT * FROM ${table}`);
+  }
   // Only local files: a recipe's main image can also be a web address, which
   // travels in its row and needs no copy.
   const photoUris = new Set(
-    [...recipes.map((row) => row.main_image_uri), ...cookLogs.map((row) => row.photo_uri)].filter(
-      (value): value is string => typeof value === 'string' && value.startsWith('file://')
-    )
+    [
+      ...tables.recipes.map((row) => row.main_image_uri),
+      ...tables.cook_logs.map((row) => row.photo_uri),
+    ].filter((value): value is string => typeof value === 'string' && value.startsWith('file://'))
   );
 
   const file = new File(uri);
@@ -283,10 +256,6 @@ export function readBackupFile(uri: string): string {
   }
 }
 
-function isBackupRows(value: unknown): value is BackupRow[] {
-  return Array.isArray(value);
-}
-
 function validatePayload(value: unknown): BackupPayload {
   if (
     !isRecord(value) ||
@@ -296,25 +265,11 @@ function validatePayload(value: unknown): BackupPayload {
   ) {
     throw new Error('Invalid backup file');
   }
-  const tables = value.tables;
-  // Tables added after the first release are optional, so backups taken by
-  // earlier builds still restore.
-  const recipeVersions = isBackupRows(tables.recipe_versions) ? tables.recipe_versions : [];
-  const recipeAdjustments = isBackupRows(tables.recipe_adjustments)
-    ? tables.recipe_adjustments
-    : [];
-  const queuedAiActions = isBackupRows(tables.queued_ai_actions)
-    ? tables.queued_ai_actions
-    : [];
-  if (
-    !isBackupRows(tables.recipes) ||
-    !isBackupRows(tables.ingredients) ||
-    !isBackupRows(tables.steps) ||
-    !isBackupRows(tables.tags) ||
-    !isBackupRows(tables.recipe_tags) ||
-    !isBackupRows(tables.cook_logs)
-  ) {
-    throw new Error('Invalid backup table format');
+  const tables = {} as BackupTables;
+  for (const table of TABLES) {
+    const rows = value.tables[table] ?? (LATER_TABLES.includes(table) ? [] : undefined);
+    if (!Array.isArray(rows)) throw new Error('Invalid backup table format');
+    tables[table] = rows;
   }
   const photos = Array.isArray(value.photos)
     ? (value.photos as unknown[]).filter(
@@ -325,21 +280,7 @@ function validatePayload(value: unknown): BackupPayload {
           isMediaPath(photo.path)
       )
     : [];
-  return {
-    ...(value as BackupPayload),
-    photos,
-    tables: {
-      recipes: tables.recipes as BackupRow[],
-      ingredients: tables.ingredients as BackupRow[],
-      steps: tables.steps as BackupRow[],
-      tags: tables.tags as BackupRow[],
-      recipe_tags: tables.recipe_tags as BackupRow[],
-      cook_logs: tables.cook_logs as BackupRow[],
-      recipe_adjustments: recipeAdjustments,
-      recipe_versions: recipeVersions,
-      queued_ai_actions: queuedAiActions,
-    },
-  };
+  return { ...(value as BackupPayload), photos, tables };
 }
 
 /**

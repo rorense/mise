@@ -181,6 +181,26 @@ describe('backup and restore', () => {
     expect(await readTables(tables)).toEqual(before);
   });
 
+  it('restores a backup from before suggestions and versions were saved', async () => {
+    await exportBackupToFile(BACKUP);
+    const raw = JSON.parse(readBackupFile(BACKUP));
+    delete raw.tables.recipe_adjustments;
+    delete raw.tables.recipe_versions;
+    delete raw.tables.queued_ai_actions;
+    const before = await getRecipeById('r1');
+
+    await wipe();
+    await restoreBackupPayload(inspectBackupJson(JSON.stringify(raw)).payload);
+    expect(await getRecipeById('r1')).toEqual(before);
+  });
+
+  it.each(['recipes', 'recipe_versions'])('refuses a backup whose %s are damaged', async (table) => {
+    await exportBackupToFile(BACKUP);
+    const raw = JSON.parse(readBackupFile(BACKUP));
+    raw.tables[table] = { broken: true };
+    expect(() => inspectBackupJson(JSON.stringify(raw))).toThrow();
+  });
+
   it('counts a missing photo but not a web image', async () => {
     files.delete(COOKED);
     await saveRecipe(
